@@ -1239,11 +1239,11 @@ def test_wizard_worker_captures_section_context_and_ui_derives_without_reads():
     class Rules:
         def load_authoring_pdf_context(self, pdf):
             assert pdf == "sample.pdf"
-            return {"normalized_text": "DOCUMENT", "known_assay_keys": ("(1111)", "(zz01)")}
+            return {"normalized_text": "DOCUMENT", "known_assay_keys": ("(1111)", "(zz01)"), "page_starts": (0,)}
         def load_normalized_pdf_text(self, _pdf):
             pytest.fail("the context worker owns this single read")
-        def derive_assay_block(self, text, key, name, *, known_assay_keys):
-            derived.append((text, key, name, known_assay_keys))
+        def derive_assay_block(self, text, key, name, *, known_assay_keys, page_starts):
+            derived.append((text, key, name, known_assay_keys, page_starts))
             return "BOUNDED"
     wizard = _target_wizard(Rules())
     wizard.var_pdf.set("sample.pdf")
@@ -1254,7 +1254,7 @@ def test_wizard_worker_captures_section_context_and_ui_derives_without_reads():
     callbacks.pop()()
     assert wizard._known_assay_keys == ("(1111)", "(zz01)")
     assert wizard._derive_assay_text("(1111)", "Internal name") == ("block", "BOUNDED")
-    assert derived == [("DOCUMENT", "(1111)", "Internal name", ("(1111)", "(zz01)"))]
+    assert derived == [("DOCUMENT", "(1111)", "Internal name", ("(1111)", "(zz01)"), (0,))]
 
     def _after_runtime(_delay: int, _callback: object) -> None:
         raise RuntimeError("main thread is not in main loop")

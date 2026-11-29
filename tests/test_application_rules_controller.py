@@ -265,9 +265,7 @@ def test_controller_exposes_required_header_contract_and_pdf_fallback(
         return _Document()
 
     monkeypatch.setattr("src.application.rules_controller.parse", _parse)
-    monkeypatch.setattr("src.application.rules_controller.normalize_lines", lambda lines: ["normalized"])
-
-    assert rules.load_normalized_pdf_text("sample.pdf") == "normalized"
+    assert rules.load_normalized_pdf_text("sample.pdf") == "raw"
     assert seen["path"] == "sample.pdf"
 
 
@@ -277,7 +275,8 @@ def test_derive_assay_block_uses_only_normalized_text_and_target(monkeypatch: py
     rules = create_desktop_services(_setup_project(tmp_path)).rules
     seen: dict[str, object] = {}
 
-    def _split(text: str, *, known_keys) -> list[AssaySection]:
+    def _split(text: str, *, known_keys, page_starts) -> list[AssaySection]:
+        assert page_starts == (0, 4)
         seen["text"] = text
         seen["keys"] = known_keys
         return [AssaySection("(7777)", "Document title", "(7777)", 0, 5, "BLOCK")]
@@ -291,24 +290,24 @@ def test_derive_assay_block_uses_only_normalized_text_and_target(monkeypatch: py
                         lambda _path: pytest.fail("UI derivation must use its frozen worker context, not read files"))
     known = ("(1111)",)
 
-    assert rules.derive_assay_block("FULL", "(7777)", "Neu", known_assay_keys=known) == "BLOCK"
+    assert rules.derive_assay_block("FULL", "(7777)", "Neu", known_assay_keys=known, page_starts=(0, 4)) == "BLOCK"
     assert seen == {"text": "FULL", "keys": {"(1111)", "(7777)"}}
 
-    def _miss(_text: str, *, known_keys) -> list[AssaySection]:
+    def _miss(_text: str, *, known_keys, page_starts) -> list[AssaySection]:
         raise RuntimeError("content_split_failed: empty block for (miss)")
 
     monkeypatch.setattr("src.application.rules_controller.split_assay_sections", _miss)
     with pytest.raises(RuntimeError, match="content_split_failed: empty block"):
         rules.derive_assay_block("FULL", "(miss)", "Fehlt", known_assay_keys=known)
 
-    def _empty(_text: str, *, known_keys) -> list[AssaySection]:
+    def _empty(_text: str, *, known_keys, page_starts) -> list[AssaySection]:
         return []
 
     monkeypatch.setattr("src.application.rules_controller.split_assay_sections", _empty)
     with pytest.raises(ValueError, match="authoring_pdf_assay_header_missing"):
         rules.derive_assay_block("FULL", "(leer)", "Leer", known_assay_keys=known)
 
-    def _unexpected(_text: str, *, known_keys) -> list[AssaySection]:
+    def _unexpected(_text: str, *, known_keys, page_starts) -> list[AssaySection]:
         raise RuntimeError("content_split_failed")
 
     monkeypatch.setattr("src.application.rules_controller.split_assay_sections", _unexpected)
@@ -724,6 +723,53 @@ def test_authoring_same_pdf_bytes_activate_import_and_preview_share_exact_sectio
     assert failed.status == "FAILED" and failed.details["error"] == "configured_fields_empty: DATUM"
     assert len(list_result_runs(spec)["runs"]) == len(writes)
     assert load_draft(draft)["assay_name"] == name
+
+
+def test_report_continuation_agrees_in_import_editor_archive_and_preserves_old_source(tmp_path):
+    import hashlib
+    import fitz
+    from src.jobcontroller.api import inspect_pdf_archive_identity, submit
+    from src.jobcontroller.reanalysis import _proven_block
+
+    root = _setup_project(tmp_path)
+    service = create_desktop_services(root).rules
+    path = root / "rules" / "AssayA.json"
+    rule = json.loads(path.read_text(encoding="utf-8"))
+    rule["extract_rules"]["fields"] += [
+        {"key": "PLATTE", "regex": r"Plattenname:\s*(\S+)"},
+        {"key": "value", "regex": r"Measured:\s*(\d+)"}]
+    path.write_text(json.dumps(rule), encoding="utf-8")
+    header = ["Assay A Validationskriterien erfüllt", "Plattenname: P01 Zeit: 12:30:00",
+              "Anwender: Operator Datum: 01.01.2026", r"Test: C:\Assays\Assay A.asy (1111)"]
+    pdf = root / "repeated.pdf"
+    with fitz.open() as doc:
+        for lines in [header + ["Lot: A1", "Assay A"], header + ["Measured: 73"]]:
+            doc.new_page().insert_text((40, 50), "\n".join(lines))
+        doc.save(pdf)
+    context = service.load_authoring_pdf_context(str(pdf))
+    assert context["page_starts"] == (0, 6)
+    text = context["normalized_text"]
+    expected = "\n".join(header + ["Lot: A1", "Assay A"] + header + ["Measured: 73"])
+    assert text == expected
+    assert service.derive_assay_block(text, "(1111)", "Assay A", page_starts=context["page_starts"],
+                                      known_assay_keys=context["known_assay_keys"]) == expected
+    assert service.get_assay_text(str(pdf), "(1111)", "Assay A")["assay_block"] == expected
+    archive = inspect_pdf_archive_identity(str(pdf), expected_sha256=hashlib.sha256(pdf.read_bytes()).hexdigest(),
+                                          project_root=str(root))
+    assert (archive["error"], archive["assay_keys"], archive["plate"], archive["date"]) == ("", ["(1111)"], "P01", "2026-01-01")
+    imported = submit(str(pdf), str(root), sqlite_path=str(root / "isolated.sqlite"), device_id="SYNTHETIC")
+    assert imported.status == "DONE", imported.details
+    write, = imported.details["writes"]
+    assert write["data"]["value"] == "73" and write["data"]["PLATTE"] == "P01"
+    assert write["assay_block_hash"] == hashlib.sha256(expected.encode()).hexdigest()
+    # Historical successful runs are reanalysed against their original slice, not
+    # the new boundaries. Even a valid-looking wider section must not replace it.
+    start = text.index("Test:")
+    old = {"block_start": start, "block_end": len(text), "assay_block_hash": hashlib.sha256(text[start:].encode()).hexdigest(),
+           "normalized_sha256": hashlib.sha256(text.encode()).hexdigest()}
+    snapshot = old.copy()
+    assert _proven_block(text, old)[0] == text[start:] != expected
+    assert old == snapshot
 
 
 def test_authoring_rejects_case_alias_before_proof_and_under_activation_lock(tmp_path):

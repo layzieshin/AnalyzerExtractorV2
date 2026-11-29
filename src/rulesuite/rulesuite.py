@@ -19,7 +19,7 @@ from src.assaycandidate.api import canonical_assay_key, load_known_assay_keys
 from src.assaychooser.api import detect_assays
 from src.contentsplitter.api import AssayDescriptor, ContentSplitError, split_assay_sections, split_by_assay_name_and_key
 from src.extractor.api import extract_record
-from src.normalizer.api import normalize_lines
+from src.normalizer.api import normalize_pages
 from src.parser.api import parse
 from src.ruleresolver.api import RuleSet, resolve_ruleset
 
@@ -517,8 +517,7 @@ class RuleSuite:
     ) -> Dict[str, Any]:
         root = Path(project_root)
         doc = parse(pdf_path)
-        raw_lines = [ln for p in doc.pages for ln in p.lines]
-        norm_lines = normalize_lines(raw_lines)
+        norm_lines, page_starts = normalize_pages(p.lines for p in doc.pages)
         norm_text = "\n".join(norm_lines)
 
         index_path = root / "rules" / "index.json"
@@ -545,7 +544,7 @@ class RuleSuite:
                 raise RuleSuiteError("authoring_pdf_assay_index_unreadable")
             known = {canonical_assay_key(key) for key in known} | {canonical_assay_key(assay_key)}
             try:
-                sections = split_assay_sections(norm_text, known_keys=known)
+                sections = split_assay_sections(norm_text, known_keys=known, page_starts=page_starts)
             except ContentSplitError as exc:
                 raise RuleSuiteError("authoring_pdf_assay_header_ambiguous") from exc
             assay_block, header = self._authoring_context(norm_lines, assay_key, sections=sections)

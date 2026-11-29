@@ -1,6 +1,12 @@
 # PDF Ergebnis-Extractor (Projekt)
 
-- Projektversion: **2.4.0**; aktueller Prüf-/Freigabestand unter `docs/TESTBASELINE.md`
+- Projektversion: **2.4.1**; aktueller Prüf-/Freigabestand unter `docs/TESTBASELINE.md`
+
+Update von 2.4.0: Alle Instanzen schließen und den bisherigen Programm- und Datenbestand sichern.
+Das ZIP separat entpacken. Im Programmordner nur `AnalyzerResultExtractorV2.exe`, den gesamten
+Ordner `_internal` und `build-info.json` durch die zusammengehörigen neuen Versionen ersetzen.
+Bestehende Regeln, Datenbank, Einstellungen, Aufträge und Ausgaben bleiben erhalten. Beim
+Neustart muss der Fenstertitel 2.4.1 anzeigen.
 - Neu: [Monatsarchiv und PDF wiederfinden](docs/MONTHLY_ARCHIVE.md) – **Ergebnisse → Eingang aufräumen**, optionaler Monatsmodus unter **Einstellungen → Import**. Der bisherige Sofortarchivmodus bleibt kompatibel.
 - Windows 11 Zielumgebung
 - `src/` ist Project Root (in PyCharm markieren)

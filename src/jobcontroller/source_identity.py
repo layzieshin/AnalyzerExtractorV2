@@ -14,18 +14,19 @@ from .reanalysis import MAX_PDF_BYTES, MAX_RESULT_BYTES, _PROCESS_LOCK
 
 def _worker(source, known_keys, folder):
     from src.parser.api import parse
-    from src.normalizer.api import normalize_lines
+    from src.normalizer.api import normalize_pages
     from src.contentsplitter.api import split_assay_sections
     plates, dates = {}, set()
     try:
         document = parse(source)
         if not 0 < len(document.pages) <= 1000:
             raise ValueError("PDF-Seitenzahl ist nicht zulässig.")
-        text = "\n".join(normalize_lines([line for page in document.pages for line in page.lines]))
+        lines, page_starts = normalize_pages(page.lines for page in document.pages)
+        text = "\n".join(lines)
         plates = {value.strip().casefold(): value.strip() for value in re.findall(r"Plattenname:[ \t]*([^\n]*?)[ \t]+Zeit:", text)}
         dates = {datetime.strptime(value, "%d.%m.%Y").date().isoformat()
                  for value in re.findall(r"Datum:[ \t]*(\d{2}\.\d{2}\.\d{4})", text)}
-        sections = split_assay_sections(text, known_keys=known_keys)
+        sections = split_assay_sections(text, known_keys=known_keys, page_starts=page_starts)
         if len(plates) > 1 or len(dates) > 1 or not sections:
             raise ValueError("Platte, Messdatum oder erwartete Assays sind in der PDF nicht eindeutig belegt.")
         result = {"plate": next(iter(plates.values()), ""), "date": next(iter(dates), ""),

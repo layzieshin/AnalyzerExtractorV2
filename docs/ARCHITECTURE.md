@@ -6,6 +6,15 @@ AnalyzerResultExtractorV2 bleibt eine eigenstaendige Windows-Anwendung fuer PDF-
 
 ## Laufzeitbild
 
+Der Import, die strikte Regelprüfung und die Archivprüfung verwenden dieselben
+Assayabschnitte. Der Berichtstitel einschließlich einer daneben gedruckten
+Validierungsmeldung gehört zum Abschnitt, ebenso die Kopfzeilen vor `Test:`.
+Ein vollständiger, identischer Messkopf am Anfang einer späteren PDF-Seite
+setzt den unmittelbar vorherigen Assay fort. Ohne Seitenbeleg, bei abweichenden
+Messdaten oder nach einem anderen Assay werden doppelte Kennungen nicht vereinigt.
+Seitenanfänge sind zusätzliche Positionsangaben und ändern weder den normalisierten
+Text noch die für frühere Neuanalysen eingefrorenen Grenzen und Prüfsummen.
+
 ```mermaid
 flowchart LR
   PDF[PDF Input] --> Parser
