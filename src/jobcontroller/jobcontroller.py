@@ -190,7 +190,7 @@ class JobController:
             from src.parser.api import parse
             from src.assaychooser.api import detect_assays
             from src.assaycandidate.api import canonical_assay_key, load_known_assay_keys
-            from src.normalizer.api import normalize_lines
+            from src.normalizer.api import normalize_pages
             from src.ruleresolver.api import resolve_ruleset
             from src.contentsplitter.api import AssayDescriptor, split_assay_sections
             from src.extractor.api import extract_record
@@ -215,8 +215,7 @@ class JobController:
             self._save_state(state_path, state)
 
             # NORMALIZE
-            raw_lines = [ln for p in doc.pages for ln in p.lines]
-            norm_lines = normalize_lines(raw_lines)
+            norm_lines, page_starts = normalize_pages(p.lines for p in doc.pages)
             norm_text = "\n".join(norm_lines)
             state["status"] = "NORMALIZED"
             state["steps"].append({"step": "normalizer", "lines": len(norm_lines)})
@@ -238,7 +237,8 @@ class JobController:
             index_path = str(rules_dir / "index.json")
             index_bytes = Path(index_path).read_bytes()
             index_sha256 = hashlib.sha256(index_bytes).hexdigest()
-            sections = split_assay_sections(norm_text, known_keys=load_known_assay_keys(index_path, index_bytes=index_bytes) or ())
+            sections = split_assay_sections(norm_text, known_keys=load_known_assay_keys(index_path, index_bytes=index_bytes) or (),
+                                            page_starts=page_starts)
             matches = detect_assays(norm_text, index_path, sections=sections, index_bytes=index_bytes)
             assay_keys = [m.assay_key for m in matches]
             state["status"] = "ASSAYS_DETECTED"

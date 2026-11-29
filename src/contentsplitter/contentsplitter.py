@@ -12,7 +12,33 @@ class ContentSplitError(RuntimeError):
     pass
 
 
-def split_assay_sections(norm_text: str, *, known_keys: Iterable[str] = ()) -> List[AssaySection]:
+_STATUS = re.compile(r"Validationskriterien\s+(?:nicht\s+)?er(?:füllt|fuellt)", re.IGNORECASE)
+_PLATE_TIME = re.compile(r"Plattenname:\s*(\S.*?)\s+Zeit:\s*(\d{2}:\d{2}:\d{2})(?:\s+.*)?")
+_OPERATOR_DATE = re.compile(r"Anwender:\s*(\S.*?)\s+Datum:\s*(\d{2}\.\d{2}\.\d{4})(?:\s+.*)?")
+
+
+def _report_title(line: str, name: str) -> bool:
+    if line == name:
+        return True
+    tail = line[len(name):]
+    return line.startswith(name) and bool(tail[:1].isspace() and _STATUS.fullmatch(tail.strip()))
+
+
+def _report_head(lines: list[str], test_line: int, name: str) -> tuple[str, ...]:
+    """A complete local measurement header, not a caption in a chart or results table."""
+    if test_line < 3:
+        return ()
+    title, plate, operator = lines[test_line - 3:test_line]
+    if (_report_title(title, name) and _PLATE_TIME.fullmatch(plate)
+            and _OPERATOR_DATE.fullmatch(operator)):
+        # Besides identity (plate/date/time), contradictory operator or validation status
+        # must not be swallowed. Compare the original three normalized lines unchanged.
+        return title, plate, operator
+    return ()
+
+
+def split_assay_sections(norm_text: str, *, known_keys: Iterable[str] = (),
+                         page_starts: Iterable[int] = ()) -> List[AssaySection]:
     """Resolve anchored document identity and boundaries once for proof/import.
 
     Display names in a ruleset are not document locators. A title and its Test
@@ -20,6 +46,9 @@ def split_assay_sections(norm_text: str, *, known_keys: Iterable[str] = ()) -> L
     previous section. Ambiguous identities are never silently merged.
     """
     lines = norm_text.split("\n")
+    # Physical, zero-based line offsets supplied by the PDF reader. Text-only callers
+    # may locate titles, but cannot attest that a duplicate is a continuation page.
+    page_heads = frozenset(page_starts)
     configured_keys = {canonical_assay_key(key) for key in known_keys}
     def is_key(raw: str) -> bool:
         return bool(re.fullmatch(r"\([0-9a-fA-F]{4}\)", raw)) or canonical_assay_key(raw) in configured_keys
@@ -47,7 +76,23 @@ def split_assay_sections(norm_text: str, *, known_keys: Iterable[str] = ()) -> L
                           and row["name"] == test["name"]]
         if any(row["key"] != test["key"] for row in corroborating):
             raise ContentSplitError("content_split_failed: assay_header_ambiguous")
-        titles = [index for index in range(previous_test + 1, end) if lines[index].strip() == test["name"]]
+        signature = _report_head(lines, end, test["name"])
+        if signature:
+            if any(_report_head(lines, pos + 3, test["name"])
+                   for pos in range(previous_test + 1, end - 3)):
+                # A graph caption can repeat the name. An earlier title with its own
+                # plate/time/operator/date is measurement evidence, not a caption.
+                raise ContentSplitError("content_split_failed: assay_header_ambiguous")
+            if corroborating and not (len(corroborating) == 1 and (
+                    corroborating[0]["start"] == end - 4 or
+                    (corroborating[0]["start"] == end - 5 and lines[end - 4].strip() == corroborating[0]["raw_key"]))):
+                raise ContentSplitError("content_split_failed: assay_header_ambiguous")
+            # Adjacent metadata identifies the true title even if an earlier graph
+            # caption repeats the assay name between the two Test lines.
+            titles = [end - 3]
+        else:
+            titles = [index for index in range(previous_test + 1, end)
+                      if _report_title(lines[index].strip(), test["name"])]
         if len(corroborating) > 1 or len(titles) > 1:
             raise ContentSplitError("content_split_failed: assay_header_ambiguous")
         if corroborating:
@@ -55,10 +100,23 @@ def split_assay_sections(norm_text: str, *, known_keys: Iterable[str] = ()) -> L
             consumed.add(id(corroborating[0]))
         elif titles:
             test["start"] = titles[0]
+        # Both headers must be complete on their own physical pages. A title
+        # preceding a page break is not proof that later rows belong to it.
+        if signature and not any(i in page_heads for i in range(test["start"] + 1, end + 1)):
+            test["signature"] = signature
         if any(test["start"] < row["start"] < end and row is not test and id(row) not in consumed for row in headers):
             raise ContentSplitError("content_split_failed: assay_header_ambiguous")
         previous_test = end
     headers = sorted((row for row in headers if id(row) not in consumed), key=lambda row: row["start"])
+    measurements = []
+    for row in headers:
+        previous = measurements[-1] if measurements else None
+        if (previous and row["start"] in page_heads and row["start"] > previous["start"]
+                and row["key"] == previous["key"] and row["name"] == previous["name"]
+                and row.get("signature") and row["signature"] == previous.get("signature")):
+            continue
+        measurements.append(row)
+    headers = measurements
     if len({row["start"] for row in headers}) != len(headers) or len({row["key"] for row in headers}) != len(headers):
         raise ContentSplitError("content_split_failed: assay_header_ambiguous")
     offsets, cursor = [], 0

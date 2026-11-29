@@ -58,6 +58,7 @@ class NewRulesetWizard(WizardUiMixin, tk.Toplevel):
         self._draft_choices: list[dict[str, str]] = []
         self._normalized_pdf_text = ""
         self._known_assay_keys = None
+        self._page_starts = ()
         self.assay_text: str = ""
         self._derived_for: tuple[str, str, str] | None = None
         self._using_fulltext_fallback = False
@@ -291,6 +292,7 @@ class NewRulesetWizard(WizardUiMixin, tk.Toplevel):
     def _invalidate_neutral_pdf(self) -> None:
         self._normalized_pdf_text = ""
         self._known_assay_keys = None
+        self._page_starts = ()
         self._pdf_fingerprint = ""
         self._clear_derived_assay_text()
         self._pdf_request_id += 1
@@ -588,16 +590,19 @@ class NewRulesetWizard(WizardUiMixin, tk.Toplevel):
         error: str | None = None
         text = ""
         known_keys = None
+        page_starts = ()
         try:
             context_reader = getattr(rules, "load_authoring_pdf_context", None)
             if callable(context_reader):
                 context = context_reader(pdf)
                 text, known_keys = str(context["normalized_text"]), tuple(context["known_assay_keys"])
+                page_starts = tuple(context.get("page_starts", ()))
             else:
                 text = str(rules.load_normalized_pdf_text(pdf))
         except Exception as exc:
             error = str(exc)
-        self._schedule_ui(lambda t=text, e=error, p=pdf, rid=request_id, keys=known_keys: self._finish_text_load(t, e, p, rid, known_assay_keys=keys))
+        self._schedule_ui(lambda: self._finish_text_load(text, error, pdf, request_id,
+                                                         known_assay_keys=known_keys, page_starts=page_starts))
 
     def _schedule_ui(self, callback: Callable[[], None]) -> None:
         if getattr(self, "_closed", False):
@@ -607,7 +612,8 @@ class NewRulesetWizard(WizardUiMixin, tk.Toplevel):
         except (tk.TclError, RuntimeError):
             return
 
-    def _finish_text_load(self, text: str, error: str | None, pdf: str, request_id: int, *, known_assay_keys=None) -> None:
+    def _finish_text_load(self, text: str, error: str | None, pdf: str, request_id: int, *, known_assay_keys=None,
+                          page_starts=()) -> None:
         if getattr(self, "_closed", False) or request_id != self._pdf_request_id:
             return
         try:
@@ -623,6 +629,7 @@ class NewRulesetWizard(WizardUiMixin, tk.Toplevel):
             return
         self._normalized_pdf_text = text
         self._known_assay_keys = known_assay_keys
+        self._page_starts = page_starts
         self._pdf_fingerprint = pdf
         self._clear_derived_assay_text()
         self._set_preview_text(text)
@@ -649,6 +656,8 @@ class NewRulesetWizard(WizardUiMixin, tk.Toplevel):
         if key and name and normalized.strip() and hasattr(self._rules, "derive_assay_block"):
             known = getattr(self, "_known_assay_keys", None)
             kwargs = {"known_assay_keys": known} if known is not None else {}
+            if starts := getattr(self, "_page_starts", ()):
+                kwargs["page_starts"] = starts
             block = str(self._rules.derive_assay_block(normalized, key, name, **kwargs)).strip()
         return ("block", block) if block else ("fulltext", normalized)
 

@@ -9,7 +9,7 @@ from collections.abc import Callable, Iterator
 from src.assaycandidate.api import annotate_assay_candidates, canonical_assay_key, find_assay_candidates, load_known_assay_keys
 from src.contentsplitter.api import split_assay_sections
 from src.jobcontroller.api import get_job_diagnostic_sources, get_job_evidence
-from src.normalizer.api import normalize_lines
+from src.normalizer.api import normalize_pages
 from src.parser.api import parse
 from src.ruleresolver.api import validate_rules_integrity as ruleresolver_validate_rules_integrity
 from src.rulesuite.api import (
@@ -119,9 +119,13 @@ class RuleSuiteController:
         return tuple(REQUIRED_HEADER_FIELD_KEYS)
 
     def load_normalized_pdf_text(self, pdf_path: str) -> str:
+        return self._pdf_text_and_pages(pdf_path)[0]
+
+    @staticmethod
+    def _pdf_text_and_pages(pdf_path: str) -> tuple[str, tuple[int, ...]]:
         document = parse(pdf_path)
-        lines = [line for page in document.pages for line in page.lines]
-        return "\n".join(normalize_lines(lines))
+        lines, starts = normalize_pages(page.lines for page in document.pages)
+        return "\n".join(lines), starts
 
     def render_rule_pdf_page(self, pdf_path: str, *, page_index: int = 0, zoom: float = 1.0,
                              expected_sha256: str = "") -> dict[str, Any]:
@@ -155,9 +159,11 @@ class RuleSuiteController:
         known = load_known_assay_keys(str(self._project_root / "rules" / "index.json"))
         if known is None:
             raise ValueError("authoring_pdf_assay_index_unreadable")
-        return {"normalized_text": self.load_normalized_pdf_text(pdf_path), "known_assay_keys": tuple(sorted(known))}
+        text, starts = self._pdf_text_and_pages(pdf_path)
+        return {"normalized_text": text, "known_assay_keys": tuple(sorted(known)), "page_starts": starts}
 
-    def derive_assay_block(self, normalized_text: str, assay_key: str, assay_name: str, *, known_assay_keys=None) -> str:
+    def derive_assay_block(self, normalized_text: str, assay_key: str, assay_name: str, *, known_assay_keys=None,
+                           page_starts=()) -> str:
         """Use the proof/import section owner, never the editable display name."""
         key = str(assay_key or "").strip()
         name = str(assay_name or "").strip()
@@ -166,7 +172,8 @@ class RuleSuiteController:
         known = load_known_assay_keys(str(self._project_root / "rules" / "index.json")) if known_assay_keys is None else set(known_assay_keys)
         if known is None:
             raise ValueError("authoring_pdf_assay_index_unreadable")
-        sections = split_assay_sections(str(normalized_text or ""), known_keys=known | {canonical_assay_key(key)})
+        sections = split_assay_sections(str(normalized_text or ""), known_keys=known | {canonical_assay_key(key)},
+                                        page_starts=page_starts)
         target = next((section for section in sections if section.assay_key == canonical_assay_key(key)), None)
         if target is None:
             raise ValueError("authoring_pdf_assay_header_missing_or_ambiguous")
