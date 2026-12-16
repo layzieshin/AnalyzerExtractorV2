@@ -39,6 +39,32 @@ def test_authenticated_workflow_and_rule_display(tmp_path):
         call("settings")
 
 
+def test_target_accepts_same_store_alias_but_not_changed_store(tmp_path):
+    from dataclasses import replace
+
+    services,pdf=fixture(tmp_path,enabled=False)
+    app,call=session(services)
+    call("import",{},[str(pdf)])
+    settings=services.settings.load()
+    from pathlib import Path
+    store=Path(settings.sqlite_path)
+    alias=store.parent/"inbox"/".."/store.name
+    assert alias.resolve()==store.resolve() and str(alias)!=str(store)
+    services.settings.save(replace(settings,sqlite_path=str(alias)))
+    row,=call("overview")["reports"]
+    target=call("report",{"id":row["id"]})["runs"][0]["target"]
+    assert call("queue",{"target":target})[0]["assay"]=="Assay A"
+
+    # Even an identical copy is a different store.
+    import sqlite3
+    other=tmp_path/"other.sqlite"
+    with sqlite3.connect(store) as source, sqlite3.connect(other) as dest:
+        source.backup(dest)
+    services.settings.save(replace(settings,sqlite_path=str(other)))
+    with pytest.raises(RequestError):
+        call("queue",{"target":target})
+
+
 def test_report_opens_only_bound_case(tmp_path):
     services,pdf=fixture(tmp_path,enabled=False)
     app,call=session(services)

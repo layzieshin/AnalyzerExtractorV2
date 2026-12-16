@@ -114,7 +114,8 @@ class Workspace:
         for group in detail.assay_groups:
             for run in group.occurrences:
                 key=uuid4().hex
-                self.targets[key]=(detail.report_id,run.run_id,run.selection_token,self.store)
+                # Bind to the controller's canonical store, just like the queue.
+                self.targets[key]=(detail.report_id,run.run_id,run.selection_token,detail.store_path)
                 rows.append({"target":key,"name":run.assay_name or group.assay_display_label,
                              "device":run.device_id,"lot":run.lot_id,"revision":run.revision_id,
                              "pending":run.reanalysis_pending,"conflict":run.validation_ambiguous,
