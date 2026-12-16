@@ -107,6 +107,20 @@ def _check_packaged_client(folder: Path) -> None:
         raise RuntimeError("WebView-Nachweis fehlt.") from exc
 
 
+def _host_failure(folder: Path) -> str:
+    dll = folder / "_internal/pythonnet/runtime/Python.Runtime.dll"
+    if not dll.is_file():
+        return "Python.Runtime.dll fehlt. Bitte das vollständige Analyzer-Setup ausführen."
+    try:
+        with Path(str(dll) + ":Zone.Identifier").open("rb") as stream:
+            if {b"ZoneId=3", b"ZoneId=4"}.intersection(stream.read(4096).splitlines()):
+                return ("Windows hat Python.Runtime.dll als Internetdownload markiert. "
+                        "Bitte das Analyzer-Setup statt des ZIPs verwenden und dort den bisherigen Datenordner wählen.")
+    except OSError:
+        pass
+    return "WebView-Start fehlgeschlagen. Bitte die Startprüfung im Analyzer-Setup ausführen."
+
+
 def run(root: Path):
     command, folder, env = host_command()
     if getattr(sys, "frozen", False):
@@ -123,4 +137,6 @@ def run(root: Path):
             except BrokenPipeError:
                 break
         if child.wait():
+            if getattr(sys, "frozen", False):
+                raise RuntimeError(_host_failure(folder))
             raise RuntimeError("WebView2 konnte nicht ausgeführt werden. Host und Webclient prüfen.")

@@ -12,7 +12,15 @@ def resolve_app_root(module_file: str | Path | None = None) -> Path:
         return Path(home).expanduser().resolve()
 
     if getattr(sys, "frozen", False):
-        return Path(sys.executable).resolve().parent
+        program = Path(sys.executable).resolve().parent
+        marker = program / "are-data.path"
+        try:
+            location = marker.read_text(encoding="utf-8-sig").strip()
+        except FileNotFoundError:
+            return program  # Portable ZIP, no installation marker.
+        if not Path(location).is_absolute() or "\n" in location:
+            raise RuntimeError("Ungültiger Datenordner in are-data.path. Setup erneut ausführen.")
+        return Path(location).resolve()
 
     if module_file is not None:
         return Path(module_file).resolve().parent

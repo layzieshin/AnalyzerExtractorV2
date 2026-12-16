@@ -20,6 +20,27 @@ def _load_build_onedir():
     return module
 
 
+def test_installed_root_is_separate_from_program_and_preserves_override(tmp_path, monkeypatch):
+    import sys
+    from src.runtime.api import resolve_app_root
+    program = tmp_path / "program"
+    data = tmp_path / "Bisherige Daten ü"
+    program.mkdir()
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(program / "app.exe"))
+    monkeypatch.delenv("ARE_HOME", raising=False)
+    assert resolve_app_root() == program.resolve()
+    marker = program / "are-data.path"
+    marker.write_text(str(data) + "\n", encoding="utf-8-sig")
+    assert resolve_app_root() == data.resolve()
+    assert not data.exists()
+    marker.write_text("relative", encoding="utf-8")
+    with pytest.raises(RuntimeError, match="are-data"):
+        resolve_app_root()
+    monkeypatch.setenv("ARE_HOME", str(tmp_path))
+    assert resolve_app_root() == tmp_path.resolve()
+
+
 def test_webview_frozen_start_uses_only_packaged_host(monkeypatch, tmp_path):
     import sys
     from interfaces.tk import test_app
@@ -43,6 +64,20 @@ def test_webview_frozen_start_uses_only_packaged_host(monkeypatch, tmp_path):
     monkeypatch.setenv("ARE_WEBVIEW", "1")
     monkeypatch.setenv("ARE_LEGACY_UI", "true")
     assert not test_app._webview_requested()
+
+
+def test_webview_failure_distinguishes_download_mark_without_changing_it(tmp_path):
+    from interfaces.webview.desktop import _host_failure
+
+    assert "fehlt" in _host_failure(tmp_path)
+    dll = tmp_path / "_internal/pythonnet/runtime/Python.Runtime.dll"
+    dll.parent.mkdir(parents=True)
+    dll.write_bytes(b"fixture")
+    assert "Internetdownload" not in _host_failure(tmp_path)
+    zone = Path(str(dll) + ":Zone.Identifier")
+    zone.write_bytes(b"[ZoneTransfer]\r\nZoneId=3\r\n")
+    assert "Internetdownload" in _host_failure(tmp_path)
+    assert b"ZoneId=3" in zone.read_bytes()
 
 
 def test_frozen_webview_rejects_missing_or_damaged_script(tmp_path):

@@ -1492,12 +1492,11 @@ def run_entry(module_file: str | Path) -> None:
 
         try:
             run(app_root)
-        except (OSError, RuntimeError):
+        except (OSError, RuntimeError) as exc:
             if not getattr(sys, "frozen", False):
                 raise
             from tkinter import messagebox
-            if messagebox.askyesno("WebView nicht verfügbar", "Bitte das vollständige Paket und die "
-                                   "Microsoft Edge WebView2-Laufzeit prüfen.\nKlassische Ansicht öffnen?"):
+            if messagebox.askyesno("WebView nicht verfügbar", f"{exc}\n\nKlassische Ansicht öffnen?"):
                 main(project_root=app_root)
     else:
         main(project_root=app_root)

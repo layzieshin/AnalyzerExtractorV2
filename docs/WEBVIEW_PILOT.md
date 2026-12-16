@@ -1,11 +1,29 @@
-# WebView2 · Windows-Paket 2.5.1
+# WebView2 · Windows-Paket 2.5.2
 
 Das Windows-Release umfasst alle acht Bereiche einschließlich Statistik, Diagnose und Monatsarchiv.
 Der Quellstart und der klassische Build bleiben standardmäßig bei Tk. Ein mit
 `--webview` gebautes Windows-Paket startet dagegen direkt die lokale WebView2.
 Kein lokaler HTTP-Server. Keine neue Anmeldung außerhalb des gewählten Testbestands.
 
-## Paket verwenden
+## Installation (empfohlen, Windows 11 x64)
+
+1. Analyzer schließen und den bisherigen Datenordner sichern. Das Setup aus dem
+   Release starten. Es installiert für den aktuellen Windows-Benutzer in den
+   lokalen Programmordner und bietet eine Desktopverknüpfung an.
+2. Für den Umstieg den bisherigen Analyzer-Ordner **oberhalb von** `rules`
+   wählen. Für einen neuen Bestand den leeren Vorschlagsordner nutzen.
+   Daten werden nicht verschoben. Nur beim Neuaufbau werden die 25 Regeln angelegt.
+3. Danach über das Startmenü öffnen. Für ein Update das neue Setup ausführen,
+   denselben Datenordner beibehalten. Die Deinstallation löscht diesen Bestand nicht.
+
+Der Installer speichert den Pfad in `are-data.path` neben der EXE. Ein ausdrücklich
+gesetztes `ARE_HOME` hat beim Start weiterhin Vorrang. Die Microsoft Evergreen
+Runtime wird geprüft. Fehlt sie, wird der mitgelieferte Microsoft-Downloader nur
+nach Zustimmung gestartet (Internet erforderlich). Offline muss die IT die Runtime
+vorher bereitstellen. Die Oberfläche wird während der Installation ohne Labordaten
+gestartet und muss ein Startsignal liefern.
+
+## Portable Alternative (ZIP)
 
 Das gesamte ZIP in einen neuen Ordner entpacken und dort AnalyzerResultExtractorV2.exe
 starten. Die Unterordner einschließlich `_internal/AREWebView`, die Regeln und
@@ -36,6 +54,17 @@ $env:ARE_WEBVIEW = '1'
 Der Pilot speichert echte Entscheidungen in der im gewählten Bestand konfigurierten SQLite-Datei.
 Bei Testkopien auch absolute Datenbank- und PDF-Pfade prüfen. Für den normalen Tk-Start
 das PowerShell-Fenster schließen oder `$env:ARE_WEBVIEW = '0'` setzen.
+
+## Installer bauen
+
+Nach Einrichtung der WebView-Umgebung Inno Setup 6.7.4 und den signierten
+Microsoft Evergreen Bootstrapper wie in der Windows-CI beziehen und verifizieren.
+`ARE_ISCC` und `ARE_WEBVIEW_BOOTSTRAPPER` auf die vollständigen Dateipfade setzen.
+In einer frischen Arbeitskopie `python packaging/build_onedir.py --webview --installer`
+aufrufen. Das Setup und das optionale ZIP liegen danach unter `packaging/dist_output`.
+Lokal wird eine Variante ohne Registrierung und Verknüpfungen getestet, auf dem
+temporären GitHub-Windows-Rechner der echte Installer einschließlich Deinstallation.
+Bei bestehender Setup-Datei in der Ausgabe eine neue Arbeitskopie wählen.
 
 ## Bedienung und Grenzen
 

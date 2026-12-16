@@ -60,13 +60,33 @@ jobs:
         run: |
           Set-DisplayResolution -Width 1920 -Height 1080 -Force
           python -c "import tkinter as tk; w=tk.Tk(); w.update(); print(w.winfo_screenwidth(), w.winfo_screenheight()); w.destroy()"
+      - name: Prepare verified portable Inno compiler and WebView2 bootstrapper
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = Join-Path $env:RUNNER_TEMP 'innosetup-6.7.4.exe'
+          $tools = Join-Path $env:RUNNER_TEMP 'are-iscc'
+          $edge = Join-Path $env:RUNNER_TEMP 'MicrosoftEdgeWebview2Setup.exe'
+          Invoke-WebRequest -Uri 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe' -OutFile $setup
+          if ((Get-FileHash -LiteralPath $setup).Hash -ne 'a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c') { throw 'Wrong compiler SHA256' }
+          $sig = Get-AuthenticodeSignature -LiteralPath $setup
+          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch '^CN=Pyrsys B\.V\.,') { throw 'Wrong Inno signature' }
+          $install = Start-Process -FilePath $setup -ArgumentList @('/PORTABLE=1','/CURRENTUSER','/NOICONS','/VERYSILENT','/NORESTART','/SUPPRESSMSGBOXES',"/DIR=`"$tools`"") -WindowStyle Hidden -Wait -PassThru
+          if ($install.ExitCode) { throw 'Compiler setup failed' }
+          Invoke-WebRequest -Uri 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $edge
+          $sig = Get-AuthenticodeSignature -LiteralPath $edge
+          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch '^CN=Microsoft Corporation,') { throw 'Wrong WebView2 signature' }
+          "ARE_ISCC=$tools\ISCC.exe" >> $env:GITHUB_ENV
+          "ARE_WEBVIEW_BOOTSTRAPPER=$edge" >> $env:GITHUB_ENV
       - name: Run project tests and build the standalone program
         shell: pwsh
+        env:
+          ARE_SETUP_HOSTED: ${{ runner.environment }}
         run: |
           # pytest tokenizes PYTEST_ADDOPTS with POSIX quoting, even on Windows.
           $report = (Join-Path $env:RUNNER_TEMP 'windows-tests.xml').Replace('\', '/')
           $env:PYTEST_ADDOPTS = '--capture=sys --junitxml="' + $report + '"'
-          python packaging/build_onedir.py --webview
+          python packaging/build_onedir.py --webview --installer
           exit $LASTEXITCODE
       - name: Exercise the built client at 800x600, 125 percent and full HD
         shell: pwsh
@@ -85,14 +105,14 @@ jobs:
           dist = root / 'packaging/dist_output'
           delivery = pathlib.Path(os.environ['RUNNER_TEMP'], 'release-delivery')
           delivery.mkdir()
-          name = 'AnalyzerResultExtractorV2-v2.5.1-windows-x64.zip'
+          name = 'AnalyzerResultExtractorV2-v2.5.2-windows-x64.zip'
           package = delivery / name
           shutil.copyfile(dist / 'AnalyzerResultExtractorV2.zip', package)
           with zipfile.ZipFile(package) as z:
               assert z.testzip() is None
               prefix = 'AnalyzerResultExtractorV2/'
               info = json.loads(z.read(prefix+'build-info.json'))
-              assert info['version'] == '2.5.1' and info['base_commit'] == os.environ['GITHUB_SHA'] and info['dirty_snapshot'] is False, info['source_identity']
+              assert info['version'] == '2.5.2' and info['base_commit'] == os.environ['GITHUB_SHA'] and info['dirty_snapshot'] is False, info['source_identity']
               assert z.getinfo(prefix+'AnalyzerResultExtractorV2.exe').file_size > 0
               host = prefix + '_internal/AREWebView/'
               bundled = {n[len(host):]: hashlib.sha256(z.read(n)).hexdigest()
@@ -120,7 +140,12 @@ jobs:
                   if rel in approved:
                       assert hashlib.sha256(raw).hexdigest() == approved[rel], rel
               assert not any(n.startswith(prefix + folder + '/') for folder in ('storage', 'output', 'input', 'jobs') for n in z.namelist() if not n.endswith('/'))
-          (delivery/'SHA256SUMS').write_text(hashlib.sha256(package.read_bytes()).hexdigest()+'  '+name+'\n', encoding='utf-8')
+          setup = dist / 'AnalyzerResultExtractorV2-v2.5.2-Setup-x64.exe'
+          assert setup.stat().st_size < 100_000_000 and setup.read_bytes()[:2] == b'MZ'
+          installer = delivery / setup.name
+          shutil.copyfile(setup, installer)
+          sums = ''.join(hashlib.sha256(p.read_bytes()).hexdigest()+'  '+p.name+'\n' for p in (installer,package))
+          (delivery/'SHA256SUMS').write_text(sums, encoding='utf-8')
           print(f'{len(cases)} Windows tests passed; verified 25 rules and the application ZIP at {info["base_commit"]}.')
       - uses: actions/upload-artifact@v4
         with:
