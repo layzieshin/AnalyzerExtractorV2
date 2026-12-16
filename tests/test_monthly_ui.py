@@ -31,6 +31,11 @@ def shell(tmp_path, monkeypatch, request):
         root.tk.call("tk", "scaling", (4 / 3) * scale)
         original(root)
     monkeypatch.setattr(desktop_theme, "configure_desktop_theme", theme)
+    # The constructor submits an initial dashboard refresh before returning.
+    # Intercept it at creation: a late shutdown can leave a Tk worker collecting
+    # widgets from a previous test off the interpreter thread.
+    bootstrap = _RecordingRunner()
+    monkeypatch.setattr("interfaces.tk.task_runner.TkTaskRunner", lambda root: bootstrap)
     services = _fake_services()
     settings = DesktopSettings("sqlite", str(tmp_path / "db.sqlite3"), archive_mode="monthly",
         watch_input_path=str(tmp_path / "Result"), operator_initials="MK")
@@ -38,7 +43,8 @@ def shell(tmp_path, monkeypatch, request):
     app = None
     try:
         app = AnalyzerDesktopApp(project_root=tmp_path, services=services)
-        app._task_runner.shutdown_runner()
+        assert app._task_runner is bootstrap
+        assert bootstrap.is_active(app.TASK_REFRESH)
         app._task_runner = _RecordingRunner()
         app._bootstrapped, app._settings, app._services = True, settings, services
         app.geometry(f"{width}x{height}+0+0")
