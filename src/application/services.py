@@ -16,6 +16,14 @@ class DesktopAppServices:
     rules: RuleSuiteController
     settings: SettingsController
 
+    def import_for_session(self, initials, *, active, paths=None):
+        from .session_import import import_for_session
+        return import_for_session(self, initials, active=active, paths=paths)
+
+    def active_fields(self):
+        return {entry.assay_key: {"name": entry.assay_name, "fields": self.rules.list_fields(entry.assay_key)}
+                for entry in self.rules.list_inventory(kind="active") if entry.valid}
+
 
 def create_desktop_services(project_root: str | Path) -> DesktopAppServices:
     root = Path(project_root).resolve()

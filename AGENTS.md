@@ -48,6 +48,8 @@ SD use requires frozen origin context from the same explicit QC store. `get_sd_r
 
 ## UI ownership (Tkinter)
 
+- **Approved WebView2 pilot** — existing source entry with `ARE_WEBVIEW=1`, or default in the explicit `--webview` Windows build, after smoke, editor and legacy selection. `ARE_WEBVIEW=0` keeps Tk. The adapter in `interfaces/webview/` and local Vue client in `webclient/` reuse the existing controllers for all eight areas. Results hosts monthly archiving. Only fresh session imports can invoke optional automatic validation. No HTTP service or alternate persistence. See [pilot](docs/WEBVIEW_PILOT.md).
+
 - **Product shell** — `AnalyzerDesktopApp` in `interfaces/tk/test_app.py`; eight views (`dashboard`, `results`, `changes`, `statistics`, `validation`, `rules`, `settings`, `diagnostics`). Default start via `test_app_main.py` → `run_entry` → `main()`. No duplicate shell. `ValidationView` owns the PDF/workflow split; preview I/O/rendering is behind `ResultsController`. `StatisticsView` exclusively presents lots, QMMA, charts and QC report history/export; `ResultsView` presents report lists/details. `ChangesView` owns known-name/new-ID assignment and case-only follow-up; diagnostics does not offer a parallel assignment flow for these cases.
 - **Legacy Test-App** — `LegacyTestApp` (`TestApp`) in the same module; opt-in via `ARE_LEGACY_UI=1|true|yes`. Tabbed `BASE_SECTION_KEYS` UI; optional `ADMIN` tab only when `ARE_SHOW_ADMIN=1|true|yes` (legacy-only).
 - **Rule Editor** — `rule_editor/` + `rule_editor_main.py`; reachable from the Rules view and via `ARE_START_RULE_EDITOR=1` on the packaged EXE.

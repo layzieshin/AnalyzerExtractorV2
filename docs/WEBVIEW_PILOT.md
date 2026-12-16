@@ -1,0 +1,147 @@
+# WebView2 · Windows-Paket 2.5.0
+
+Das Windows-Release umfasst alle acht Bereiche einschließlich Statistik, Diagnose und Monatsarchiv.
+Der Quellstart und der klassische Build bleiben standardmäßig bei Tk. Ein mit
+`--webview` gebautes Windows-Paket startet dagegen direkt die lokale WebView2.
+Kein lokaler HTTP-Server. Keine neue Anmeldung außerhalb des gewählten Testbestands.
+
+## Paket verwenden
+
+Das gesamte ZIP in einen neuen Ordner entpacken und dort AnalyzerResultExtractorV2.exe
+starten. Die Unterordner einschließlich `_internal/AREWebView`, die Regeln und
+`build-info.json` gehören zusammen. Windows x64 mit Microsoft Edge WebView2 Runtime
+ist Voraussetzung, Python und Node sind am Arbeitsplatz nicht nötig. Bei fehlenden
+Clientdateien, falschem Client-Hash oder ausbleibendem Startsignal (45 Sekunden)
+bietet die Anwendung den klassischen Start an. Für einen direkten Tk-Start:
+`$env:ARE_WEBVIEW = '0'`. Rauchtest, Standalone-Editor und Legacy-Modus behalten Vorrang.
+Die EXE lädt keinen über ARE_WEBVIEW_PYTHON ausgewählten Interpreter.
+
+
+## Windows x64, WebView2 Runtime, PowerShell
+
+Im Repository mit eingerichteter Python-Projektumgebung, Node und pnpm. Das separate
+Python 3.12 lädt ausschließlich die WebView2-.NET-Bibliotheken aus dem Host-Paket.
+
+```powershell
+py -3.12 -m venv .tmp\edge-host
+.\.tmp\edge-host\Scripts\python.exe -m pip install -r webclient\requirements-host.txt
+pnpm --dir webclient install --frozen-lockfile --ignore-scripts
+pnpm --dir webclient run build
+$env:ARE_WEBVIEW_PYTHON = (Resolve-Path .tmp\edge-host\Scripts\python.exe).Path
+$env:ARE_WEBVIEW = '1'
+# ARE_HOME ausdrücklich auf einen isolierten, eingerichteten Testbestand setzen.
+.\.venv\Scripts\python.exe -B test_app_main.py
+```
+
+Der Pilot speichert echte Entscheidungen in der im gewählten Bestand konfigurierten SQLite-Datei.
+Bei Testkopien auch absolute Datenbank- und PDF-Pfade prüfen. Für den normalen Tk-Start
+das PowerShell-Fenster schließen oder `$env:ARE_WEBVIEW = '0'` setzen.
+
+## Bedienung und Grenzen
+
+Für den lokalen Paketbau nach der Einrichtung in einer eigenen sauberen Arbeitskopie
+`.\.venv\Scripts\python.exe packaging\build_onedir.py --webview` ausführen.
+Der Build erstellt den Client neu, führt pytest aus, verpackt Host und Anwendung getrennt
+und verlangt ein Startsignal des Clients, bevor das ZIP geschrieben wird. Für den
+WebView-Host müssen Windows x64, die in requirements-host.txt festgelegten Paketversionen
+und die WebView2 Runtime vorhanden sein. Der Builder ersetzt seine drei üblichen
+Ausgabeziele. Eine lokale Testversion ist kein veröffentlichter GitHub-Release.
+
+Vor manueller WebView-Freigabe und bei jedem automatischen Import wird die zum Bericht
+gehörende PDF am verifizierten Ort erneut geprüft und bis zum Speichern offen gehalten.
+Bei Austausch die Quelle prüfen und den Fall neu öffnen. Nur „Übernehmen“ übernimmt
+eine Notiz in die aktuelle Prüfung, Escape und Schließen verwerfen den Entwurf.
+
+- Kürzel bei jedem Start eingeben. Es gilt für die Sitzung, kein Passwort und kein Identitätsnachweis.
+  Benutzerwechsel und Fallwechsel verwerfen noch nicht gespeicherten Prüffortschritt.
+- Links offene Assays filtern, in der Mitte PDF oder Text ansehen. Gelb markiert belegte Treffer
+  der sichtbaren Gruppe, Petrol den gewählten Treffer. Die Zahl rechts verweist auf die PDF-Seite.
+  Eine fehlende Regel- oder Positionszuordnung erfordert Sichtprüfung; eine nicht nachweisbare PDF
+  sperrt die Freigabe. Der Text zeigt den nachgewiesenen, normalisierten Assayabschnitt.
+- Enter bestätigt die vollständig sichtbaren Zeilen, Zurück öffnet die vorige Gruppe erneut.
+  Nur die letzte Bestätigung („Mit … validieren“) schreibt die Validierung und öffnet den
+  nächsten Fall. Notizen werden mit dieser Bestätigung gespeichert.
+- „Erneut analysieren“ erzeugt einen Vergleich. Die Markierungen beziehen sich dort auf den
+  bisherigen Stand. Auswahl einer vollständigen Revision und Validierung bleiben getrennt.
+
+## Integrierte RuleSuite
+
+- In „RuleSuite“ nach Namen suchen oder mehrere Zustände auswählen. Ein Klick auf
+  den Namen öffnet den Editor. Weitere Aktionen stehen im Zeilenmenü bereit.
+  Änderungen an einer aktiven Regel erfolgen im Entwurf.
+- „PDF laden“ öffnet eine Testdatei. Zwischen Original und extrahiertem Text
+  umschalten. Ein Feld links auswählen, um seine Fundstelle anzusehen. Die PDF
+  zeigt nur eindeutig zuordenbare Treffer. Im Text kann eine Auswahl als
+  Vorschlag für den Regex-Baukasten dienen.
+- Rechts bearbeiten, den Ausdruck testen und die Änderung anwenden. Im geführten
+  Modus übernimmt „Übernehmen & weiter“ das Feld. Der Baukasten öffnet sich über
+  dem Editor; auch bei 800 × 600 bleiben seine Eingaben zusammen sichtbar.
+- „Regel prüfen“ testet die gewählte PDF und sucht selbstständig einen zweiten
+  Bericht. Eine fehlgeschlagene Zweitprüfung sperrt die Aktivierung. Fehlt
+  ein zweiter geeigneter Bericht, zeigt die RuleSuite eine Warnung, keinen
+  zweiten Erfolg. Die Aktivierung erfordert immer eine ausdrückliche Bestätigung.
+  Änderungen am geprüften Entwurf erfordern eine erneute Prüfung.
+
+## Neue Importe und Autovalidierung
+
+1. In den Einstellungen unter „Geräte“ ein vollständiges aktives Gerät einrichten.
+   Unter „Import“ Gerät, Datenbank und ggf. Eingangs- und Backupordner prüfen.
+   Keine Live-Ordner in einem Testbestand überwachen. Die Einstellungen für Import
+   und Automatik haben getrennte Speicheraktionen.
+2. „Autovalidierung“ ist zunächst aus. Ein Feld einer aktiven Regel auswählen,
+   den exakten Vergleichswert angeben, einschalten und speichern. Vorgabe:
+   VALIDATION = „Validationskriterien erfüllt“. Beim nächsten Start sieht man
+   den gespeicherten Zustand schon vor Eingabe des Kürzels.
+3. „PDF importieren“ oder den Ordnerimport der laufenden WebView-Sitzung verwenden.
+   Erst nach erfolgreichem Gesamtimport wird jede neu gespeicherte Messung separat
+   beurteilt. Alle Felder müssen belegt sein, der Gerätestatus eindeutig positiv
+   und das Prüffeld einschließlich Leerzeichen und Großschreibung exakt passend.
+   Es werden keine medizinischen Kontrollgrenzen berechnet. Ein durch die bestehende
+   Importprüfung abgewiesener Bericht wird nicht teilweise freigegeben.
+4. Unter „Ergebnisse“ stehen Kürzel, Zeitpunkt und angewandte Regel. Eine automatische
+   Freigabe ist eine echte Erstvalidierung: Sie zählt für Statistik und Monatsarchiv
+   und sperrt die Neuanalyse. Bei offenen Konflikten oder fehlendem Nachweis bleibt
+   die Messung zur manuellen Prüfung offen. Ausschalten wirkt nur für künftige Importe.
+   Keine Nachvalidierung von Altaufträgen, Wiederholungen, Neuanalysen oder Aufträgen
+   eines externen Workers. Ein beschädigter Regelabschnitt schaltet die Automatik aus.
+
+## Statistik und Abschluss
+
+1. Über „Statistik“ die Kit-Charge und ggf. das Prüfprofil wählen. Neue Profile unter
+   „Einstellungen → Prüfprofile“ einrichten. Geräte und Profile bleiben an die SQLite-Datei gebunden.
+2. PCQ1, NCQ1 usw. getrennt anzeigen. Punkt anklicken, mit dem Mausrad zoomen oder
+   ziehen. Über die Pfeile sind auch deckungsgleiche Werte einzeln erreichbar.
+   Unter „Quellen“ stehen auch ausgeschlossene Werte mit dem Grund.
+3. „Abschluss & PDF“: Charge einrichten, bei Bedarf SD je Kontrolle festlegen.
+   Ein Abschluss verlangt eine explizit gewählte neuere Folgecharge. Berichtsstände
+   und Original-PDF bleiben auch nach begründeter Wiederöffnung erhalten.
+   Erläuterungen sind eine optionale Ausgabe, niemals eine Änderung des Originals.
+
+## Diagnose und Monatsarchiv
+
+- „Diagnose“: Datei auswählen, Details oder Kandidaten prüfen. Ein erneuter Versuch
+  gilt nur für den gewählten Auftrag und löst keine Autovalidierung aus. Neue
+  Herstellerkennungen bleiben in „Änderungen“, Duplikate im gemeinsamen Vergleich.
+- „Ergebnisse → Monatsarchiv“: Stichtag wählen, Vorschau prüfen. Erneute Prüfungen
+  erhalten nur unveränderte Auswahlen. Alleinstehende RES ausdrücklich auswählen.
+  Vorhandene RES werden nicht als fehlend behandelt. Zuordnungen oder eine Ausnahme
+  für eine einzelne fehlende RES beziehen sich nur auf die geprüften Quellen.
+  Erst nach Bestätigung kopiert und prüft der vorhandene Archivdienst die Gruppe.
+  Erst dann entfernt er die Originale. „Wiederaufnahme“ prüft bestätigte Vorgänge.
+
+## Technik und Prüfung
+
+`interfaces/webview/desktop.py` besitzt die Sitzung, `review.py` die Navigation mit
+einmaligen Ansichtstickets. Neue Pfade nur über die native Auswahl, kein freies SQL.
+Windows-Host und Python kommunizieren ausschließlich über private Prozess-Pipes.
+`ResultsController` prüft Speicher, Revision und Original; der Vorschauprozess führt
+die gespeicherte Regel auf dem hashgeprüften Block aus. Extraktion und Seitenaufteilung
+bleiben gleich. Der optionale Regelabschnitt liegt in desktop_settings.json. Die
+Zusatzdaten in run_validation_automation werden bei automatischer Freigabe in derselben
+SQLite-Transaktion wie die reguläre Validierung geschrieben. Bestehende Einträge
+werden nicht umgeschrieben.
+
+Browserintegration: nach dem Client-Build `ARE_TEST_PYTHON` auf das Projekt-Python setzen,
+Playwright Chromium bereitstellen (oder `ARE_QA_BROWSER` auf eine lokale Chromium-EXE setzen)
+und `pnpm --dir webclient run test` ausführen. Die Tests simulieren nur den Transport;
+PDFs, Regeln, SQLite und Dienste stammen aus isolierten synthetischen Testbeständen.

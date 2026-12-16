@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import os
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any
 
@@ -20,7 +20,7 @@ from src.qualitycontrol.api import (
 )
 
 from .errors import QualityControlApplicationError, SettingsLoadError, SettingsSaveError, SettingsValidationError
-from .models import DesktopSettings, DeviceInventoryItem, DeviceInventoryStatus, QCConfigurationState, WatchTimingSettings
+from .models import AutomaticRule, DesktopSettings, DeviceInventoryItem, DeviceInventoryStatus, QCConfigurationState, WatchTimingSettings
 from .presentation import normalize_scan_interval_s, normalize_stable_window_s
 
 _SETTINGS_FILE_NAME = "desktop_settings.json"
@@ -199,7 +199,23 @@ class SettingsController:
         open_path(str(target), opener=path_opener)
         return str(target)
 
-    def save(self, settings: DesktopSettings) -> DesktopSettings:
+    def automatic_rule(self) -> AutomaticRule:
+        path = self.settings_path()
+        if not path.is_file():
+            return AutomaticRule()
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if "auto_validation" not in data:
+                return AutomaticRule()
+            rule = data["auto_validation"]
+            if not isinstance(rule, dict) or set(rule) != {"enabled", "field", "expected"}:
+                raise ValueError
+            return AutomaticRule(**rule)
+        except (ValueError, TypeError, OSError):
+            # A damaged optional rule must never enable automation or disable manual review.
+            return AutomaticRule()
+
+    def save(self, settings: DesktopSettings, *, automatic_rule: AutomaticRule | None = None) -> DesktopSettings:
         self.validate(settings)
         settings = replace(settings, output_mode="sqlite")
         path = self.settings_path()
@@ -214,6 +230,9 @@ class SettingsController:
             "device_id": settings.device_id,
             "operator_initials": settings.operator_initials,
         }
+        rule = automatic_rule if automatic_rule is not None else self.automatic_rule()
+        if rule != AutomaticRule():
+            payload["auto_validation"] = asdict(rule)
         if settings.archive_mode == "monthly" or load_runtime_config(self._project_root).archive_mode == "monthly":
             payload["archive_mode"] = settings.archive_mode
         temp_path = path.with_suffix(path.suffix + ".tmp")

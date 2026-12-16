@@ -104,6 +104,11 @@ class RunValidation:
 
 
 @dataclass(frozen=True)
+class AutomaticRunValidation(RunValidation):
+    automatic_rule: str = ""
+
+
+@dataclass(frozen=True)
 class RunValidationList:
     """Historie mehrerer Runs und die jeweils wirksame Validation."""
 

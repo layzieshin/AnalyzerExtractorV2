@@ -1,0 +1,166 @@
+/* RuleSuite: scoped application and modal layouts. */
+.ruleList .ruleFilters,.ruleLine,.ruleTitle,.dialogEnd,.studioTop,.ruleBar,.studioFoot,.guideBar{display:flex;align-items:center;gap:9px}
+.ruleList .ruleFilters{flex-wrap:wrap;margin:15px 0}
+.ruleFilters input{flex:1;min-width:130px}
+.ruleFilters [aria-pressed=true],.ruleList .chip.active{background:#e2f5ef;color:#116459;border-color:#94cec3}
+.ruleList .chip{display:inline-block;background:#eff3f7;padding:4px 9px;border-radius:20px}
+.ruleList .chip.draft{background:#fff1d2;color:#8b5810}
+.ruleList th:nth-child(1){width:39%}
+.ruleList th:nth-child(3){width:12%}
+.ruleList th:last-child{width:26%}
+.ruleList .actions button,.ruleFilters button{padding:8px 10px}
+.ruleList article{margin-top:13px}
+.studio,.ruleDialog{color:#172e42;border:0;background:#f2f5f8;--pad:14px;--gap:12px;padding:0;font:clamp(13px,.86vw,16px) "Segoe UI",sans-serif}
+.studio{height:100dvh;width:100vw;max-width:none;max-height:none;overflow:hidden}
+.studioGrid{height:100%;display:flex;flex-direction:column}
+.studio button,.ruleDialog button{padding:8px 11px;gap:6px;min-width:0}
+.studio h2,.studio h3,.ruleDialog h2,.ruleDialog h3{margin:0;line-height:1.28}
+.studio h2,.ruleDialog h2{font-size:1.27em}
+.studio h3,.ruleDialog h3{font-size:1.06em}
+.studioTop{background:#112839;color:white;padding:13px var(--pad)}
+.studioTop button{white-space:nowrap;background:#213e53;color:#fff;border-color:#3e586c}
+.studio .primary,.ruleDialog .primary{margin-left:0}
+.studio .fieldForm textarea{margin:4px 0 0!important}
+.studio .ruleName small{color:#93dad4}
+.ruleDialog .inner p{margin:8px 0!important}
+.studio .fieldForm>label:has(textarea){display:flex;flex-direction:column;flex:1;min-height:84px;max-height:245px}
+.studio .fieldForm>label textarea{flex:1;min-height:45px}
+.ruleDialog section .clip{display:block}
+.studioTop .primary{background:#137b7b}
+.ruleName,.ruleBar span,.studioFoot span:first-child,.guideBar span{min-width:0;flex:1}
+.ruleName small{color:#81d7d1;letter-spacing:1.1px;font-weight:600}
+.ruleBar,.guideBar{padding:10px var(--pad);background:white;border-bottom:1px solid var(--line);white-space:nowrap}
+.guideBar{background:#dff3ef;color:#175d58}
+.ruleBar span,.studioFoot,.studio small{color:var(--muted)}
+.studioFoot{padding:0 var(--pad) 10px;justify-content:space-between}
+.studioFoot button{padding:3px 8px}
+.studio .clip,.ruleDialog .clip{min-width:0;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.authorGrid{flex:1;min-height:0;padding:var(--gap);display:grid;grid-template-columns:clamp(175px,20vw,325px) minmax(0,1fr) clamp(254px,25vw,400px);grid-template-rows:minmax(0,1fr);gap:var(--gap)}
+.fieldPanel h3,.fieldForm h3{display:flex;justify-content:space-between;align-items:center}
+.fieldPanel h3{padding:var(--pad)}
+.fieldPanel>.ruleLine{padding:0 var(--pad) 10px}
+.fieldScroll{flex:1;overflow:auto;scrollbar-width:thin;padding:0 6px}
+.fieldItem{display:flex;border-radius:6px;border-left:3px solid transparent;align-items:center;padding:1px 5px}
+.fieldItem button{display:grid;justify-items:start;text-align:left;width:100%;grid-template-columns:minmax(0,1fr);background:none;border:none;padding:7px;gap:3px}
+.fieldItem button>*{max-width:100%}
+.fieldItem.selected{background:#e2f4f2;color:#126767;border-color:var(--teal)}
+.fieldTools{display:grid;grid-template-columns:1fr 1fr 2fr;gap:6px;padding:10px;border-top:1px solid var(--line)}
+.fieldTools button{padding:6px}
+.fieldTools button:first-child{grid-column:span 2}
+.studio .danger,.ruleDialog .bad,.studio .bad,.ruleDialog .danger{color:#a7343c}
+.ruleDialog .good{color:#196357}
+.ruleDialog .pending{color:#8e5c00}
+.studio .fieldForm,.ruleOptions{padding:var(--pad);display:flex;flex-direction:column;gap:12px}
+.fieldForm{overflow:auto;scrollbar-width:thin}
+.fieldForm>*{flex:none}
+.fieldForm .ruleLine>*,.fieldPanel select{flex:1}
+.studio label,.ruleDialog label{display:block;color:#465b6b;font-size:.94em;font-weight:600;min-width:0}
+.studio label:has([type=checkbox]),.ruleDialog label:has([type=checkbox]){display:flex;align-items:center;gap:5px;white-space:nowrap}
+:is(.studio,.ruleDialog) :is(input:not([type=checkbox]),select,textarea){
+ width:100%;min-width:0;background:#fff;color:#152e43;border:1px solid #b9c9d6;border-radius:6px;min-height:32px;padding:7px 8px;font:inherit;font-weight:400}
+:is(.studio,.ruleDialog) label :is(input:not([type=checkbox]),select,textarea){display:block;margin-top:4px}
+:is(.studio,.ruleDialog) input[type=checkbox]{accent-color:var(--teal);margin:0;cursor:pointer}
+.studio .fieldForm textarea{resize:vertical;font-family:Consolas,monospace;line-height:1.55;min-height:90px}
+.fieldForm .applyField{display:grid;gap:7px;margin-top:auto}
+.fieldForm .testValue{display:block;background:var(--selected);color:#106460;border:0;text-align:left}
+.studio .emptyDocument{align-items:center;justify-content:center;text-align:center;padding:24px}
+.emptyDocument>svg{width:38px;height:38px;color:var(--teal);margin-bottom:20px}
+.studio .source .tools{padding:6px;height:auto;min-height:50px;flex-wrap:wrap;justify-content:space-between}
+.studio .source .tools button{padding:5px 7px}
+.studio .region,.studio .transcript .mark{cursor:pointer}
+.studio .transcript pre{font-size:clamp(12px,.85vw,15px);margin:0;line-height:1.65}
+.ruleDialog{width:min(720px,96vw);max-width:98vw;max-height:94dvh;border-radius:12px;box-shadow:0 20px 70px #051e365c;overflow:hidden}
+.ruleDialog[open]{display:flex;flex-direction:column}
+.ruleDialog::backdrop{background:#0d243c85}
+.ruleTitle,.dialogEnd{padding:14px 20px;background:white;justify-content:space-between;flex:none}
+.ruleTitle{border-bottom:1px solid var(--line)}
+.ruleTitle h2{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ruleTitle .closeButton{padding:5px}
+.dialogEnd{border-top:1px solid var(--line);justify-content:flex-end}
+.dialogEnd button:first-child{margin-right:auto}
+.ruleDialog .inner{padding:18px;overflow:auto;min-height:0;overflow-wrap:anywhere;scrollbar-width:thin}
+.ruleDialog .ruleOptions{padding:0}
+.ruleDialog pre{white-space:pre-wrap;overflow-wrap:anywhere}
+.ruleDialog summary{padding:9px 0;cursor:pointer}
+.ruleDialog .ruleLine{flex-wrap:wrap}
+.ruleSplit{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--gap)}
+.ruleDialog section{background:white;border:1px solid var(--line);border-radius:8px;padding:var(--pad)}
+.ruleDialog table{margin-top:14px;border-collapse:collapse;table-layout:fixed;width:100%;text-align:left;background:white}
+.ruleDialog th,.ruleDialog td{padding:7px;border-bottom:1px solid var(--line)}
+.libRow{display:grid;grid-template-columns:32% auto;align-items:start;gap:16px;margin-bottom:10px}
+.ruleDialog.builder{width:min(1060px,97vw);max-height:97dvh}
+.builder .inner{display:grid;gap:var(--gap);overflow:hidden}
+.builder section h3{margin:0 0 8px;color:#186d70}
+.buildRow{display:grid;align-items:end;gap:12px}
+.buildRow label:has([type=checkbox]){min-height:32px}
+.buildRow+.buildRow{margin-top:7px}
+.anchorRow{grid-template-columns:1fr 2fr auto .7fr auto}
+.contextRow{grid-template-columns:minmax(0,1fr) auto}
+.markerRow{grid-template-columns:minmax(0,1fr) 92px auto}
+.typeRow{grid-template-columns:1.55fr .86fr .86fr .86fr 1.65fr}
+.buildOutput{padding:10px 14px;border:1px solid #b6dcd7;background:#e4f3ef;border-radius:8px;display:grid;grid-template-columns:minmax(0,1fr);gap:5px;color:#175856}
+.buildOutput input[readonly]{font-family:Consolas,monospace}
+@media(max-height:820px),(max-width:1130px){
+  .studio,.ruleDialog{--pad:10px;--gap:8px;font-size:13px}
+  .studio button,.ruleDialog button{padding:6px 8px}
+  .studioTop,.ruleBar,.guideBar{padding:7px 10px}
+  .studio .fieldForm{gap:7px}
+  .studio .fieldForm textarea{min-height:66px}
+  .studio .source .tools{justify-content:center;gap:2px}
+  .ruleTitle,.dialogEnd{padding:8px 12px}
+  .ruleDialog .inner{padding:10px}
+  .builder section h3{margin-bottom:4px}
+  .buildRow+.buildRow{margin-top:4px}
+  .buildRow{gap:8px}
+  .buildOutput{padding:6px 9px;gap:3px}
+  .studio .panel footer{padding:7px}
+}
+@media(max-width:900px),(max-height:670px){
+  .studio,.ruleDialog{--pad:8px;--gap:6px;font-size:12px}
+  .studio button,.ruleDialog button{padding:5px 7px;gap:3px}
+  .studioTop,.ruleBar,.guideBar,.ruleLine{gap:5px}
+  .ruleName small{letter-spacing:0}
+  .studioTop,.ruleBar,.guideBar{padding:5px 8px}
+  .studio .source .tools button{padding:3px 4px}
+  .studio .source .tools{min-height:36px;padding:4px}
+  .studio .fieldForm{gap:4px}
+  .studio .fieldForm>label:has(textarea){min-height:66px}
+  .studio .fieldForm textarea{min-height:40px}
+  .fieldForm .applyField{gap:4px}
+  .studio .fieldForm textarea{min-height:52px;line-height:1.28}
+  :is(.studio,.ruleDialog) :is(input:not([type=checkbox]),select,textarea){min-height:25px;padding:4px 5px}
+  :is(.studio,.ruleDialog) label :is(input:not([type=checkbox]),select,textarea){margin-top:2px}
+  .buildRow label:has([type=checkbox]){min-height:25px}
+  .ruleDialog.builder{--pad:7px}
+  .builder .inner{padding:7px}
+  .ruleTitle,.dialogEnd{padding:6px 10px}
+  .ruleTitle h2,.studio h2{font-size:1.16em}
+  .fieldTools{padding:6px;gap:4px}
+  .fieldTools button{padding:5px 3px}
+  .studioFoot{padding-bottom:5px}
+  .fieldItem button{padding:5px}
+  .fieldItem{gap:2px}
+  .authorGrid{grid-template-columns:clamp(150px,21vw,220px) minmax(0,1fr) clamp(210px,27vw,275px)}
+}
+@media(max-width:900px){
+  .desk:has(.ruleList){grid-template-columns:160px minmax(0,1fr);font-size:13px}
+  .desk nav{gap:4px;padding:0 6px}
+  .desk nav button,.desk nav .switch{padding:10px 6px;gap:6px}
+  .desk nav .switch b{height:25px;width:25px}
+  .desk nav .switch svg{display:none}
+  .desk nav .brand{height:51px;font-size:16px;margin-bottom:5px}
+  .desk .nav-info{padding:8px 4px}
+  .desk .sheet{padding:10px}
+  .desk article{padding:10px}
+  .desk header{min-height:51px}
+  .desk th,.desk td{padding:8px}
+  .desk .metrics{gap:6px}
+  .desk .metrics button{padding:8px;gap:4px;font-size:12px}
+  .desk .metrics svg:last-child{display:none}
+  .desk .actions{gap:4px}
+  .ruleList .actions button,.ruleFilters button{font-size:12px;padding:6px}
+  .ruleList th:first-child{width:34%}
+  .ruleList th:last-child{width:29%}
+  .ruleList .ruleFilters{gap:5px}
+  .ruleList .ruleFilters input{flex-basis:100%}
+}

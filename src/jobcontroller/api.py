@@ -6,11 +6,13 @@ from typing import Any
 
 from .jobcontroller import JobController
 from .model import JobResult
+from .completion import new_import_scope
 
 __all__ = [
     "JobDiagnosticSources",
     "JobEvidence",
     "JobResult",
+    "new_import_scope",
     "get_job_diagnostic_sources",
     "get_job_evidence",
     "processing_eligibility_error",
@@ -20,7 +22,14 @@ __all__ = [
     "submit",
     "verify_completed_job",
     "inspect_pdf_archive_identity",
+    "review_evidence",
 ]
+
+
+def review_evidence(document, proof: dict) -> dict:
+    """Build read-only text and regions for an already verified snapshot in the preview child."""
+    from .review_evidence import locate
+    return locate(document, proof)
 
 
 @dataclass(frozen=True)

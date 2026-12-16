@@ -20,7 +20,7 @@ from .model import (
     ValidationStoreUnreadableError,
     ValidationStateConflictError,
 )
-from .store import correct_validation, get_run_validation, list_run_validations, list_run_validations_readonly, validate_run
+from .store import correct_validation, get_run_validation, list_run_validations, list_run_validations_readonly, validate_run, validate_import
 
 __all__ = [
     "OperatorInitialsRequiredError",
@@ -42,6 +42,7 @@ __all__ = [
     "list_run_validations_readonly",
     "replace_validation",
     "validate_run",
+    "validate_import",
 ]
 
 

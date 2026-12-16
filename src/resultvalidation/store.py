@@ -6,7 +6,9 @@ never inserts, updates, deletes, or alters measurement rows.
 
 from __future__ import annotations
 
+import hashlib
 import sqlite3
+import json
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -15,9 +17,10 @@ from typing import Any
 from urllib.parse import quote
 
 from src.resultstore.api import get_result_run, get_result_store_status
-from src.jobcontroller.api import processing_eligibility_error
+from src.jobcontroller.api import processing_eligibility_error, verify_completed_job
 
 from .model import (
+    AutomaticRunValidation,
     OperatorInitialsRequiredError,
     ResultValidationError,
     RunNotFoundError,
@@ -61,6 +64,13 @@ validation_id, run_id, operator_initials, validated_at_utc,
 comment, supersedes_validation_id, created_at_utc,
 revision_id, selection_id, selection_token, request_id
 """
+
+
+def _projection(conn, columns=_SELECT_COLUMNS):
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='run_validation_automation'").fetchone():
+        return columns + """, (SELECT rule_json FROM run_validation_automation a
+            WHERE a.validation_id=run_validations.validation_id) AS automatic_rule"""
+    return columns
 
 
 def get_run_validation(store_spec: Mapping[str, Any], run_id: int) -> RunValidation | None:
@@ -118,6 +128,7 @@ def list_run_validations_readonly(
             selected = [name.strip() for name in _SELECT_COLUMNS.replace("\n", "").split(",")]
             defaults = {"revision_id": "0", "selection_id": "NULL", "selection_token": "''", "request_id": "NULL"}
             selection = ", ".join(name if name in columns else f"{defaults[name]} AS {name}" for name in selected)
+            selection = _projection(conn, selection)
             records: list[RunValidation] = []
             for chunk in _chunks(ids, 400):
                 marks = ",".join("?" for _ in chunk)
@@ -156,6 +167,45 @@ def validate_run(
     project_root: str | None = None,
 ) -> RunValidation:
     """Append the first validation. An existing validation is left unchanged."""
+    return _first(store_spec, run_id, operator_initials, comment, expected_selection_token, request_id, project_root)
+
+
+def _matches(state, rule):
+    device = rule["device"]
+    proof = state.get("source_provenance") or {}
+    fields = state.get("configured_fields") or []
+    values = state.get("payload") or {}
+    raw = proof.get("rule_source_text", "")
+    return bool(
+        fields and len(fields) == len(set(fields))
+        and rule["field"] in fields and "VALIDATION" in fields
+        and state.get("job_id") == rule["job_id"]
+        and state.get("device_id") == device == proof.get("device_id")
+        and state.get("pdf_sha256") == proof.get("pdf_sha256") == rule["sha256"]
+        and state.get("assay_block_hash") == proof.get("assay_block_hash")
+        and state.get("assay_key") == proof.get("assay_key")
+        and raw and hashlib.sha256(raw.encode()).hexdigest() == proof.get("rule_sha256")
+        and json.loads(raw) == proof.get("ruleset")
+        and all(isinstance(values.get(k), str) and values[k].strip() for k in fields)
+        and values[rule["field"]] == rule["expected"]
+        and values["VALIDATION"] in ("Validationskriterien erfüllt", "Validationskriterien erfuellt")
+    )
+
+
+def validate_import(store_spec, run_id, operator_initials, *, request_id, project_root, rule, check_current):
+    """Only for an immediate receipt from a new interactive import, never for a retry."""
+    if (not callable(check_current) or not request_id or not project_root or not isinstance(rule, dict)
+            or set(rule) != {"device", "job_id", "field", "expected", "sha256", "source", "path"}
+            or any(not isinstance(value, str) or not value.strip() for value in rule.values())
+            or rule["source"] not in {"manual", "watch_folder"}):
+        raise ValidationStateConflictError("Unvollständiger Importnachweis.")
+    rule = dict(rule)
+    return _first(store_spec, run_id, operator_initials, "Automatisch validiert",
+                  f"original:{run_id}", request_id, project_root, rule, check_current)
+
+
+def _first(store_spec, run_id, operator_initials, comment, expected_selection_token, request_id,
+           project_root, rule=None, check_current=None):
     initials = _require_initials(operator_initials)
     note = _normalize_comment(comment)
     if isinstance(request_id, str):
@@ -174,6 +224,19 @@ def validate_run(
             raise ValidationAmbiguousError(checked_run_id)
         if heads:
             raise ValidationAlreadyExistsError(checked_run_id)
+        if check_current is not None:
+            receipt = verify_completed_job(project_root, rule["job_id"], expected_sha256=rule["sha256"],
+                expected_pdf_path=rule["path"], store_path=path, device_id=rule["device"], include_outputs=True)
+            if (not receipt["complete"] or checked_run_id not in receipt["fresh_positive_ids"]
+                    or state.get("selection_id") is not None or state.get("result_revisions")
+                    or not _matches(state, rule) or not check_current(state)):
+                raise ValidationStateConflictError("Keine eindeutige automatische Freigabe.")
+            rule.pop("path")
+            rule.update(actual=state["payload"][rule["field"]], status=state["payload"]["VALIDATION"],
+                        rule_sha256=state["source_provenance"]["rule_sha256"])
+            if conn.execute("SELECT 1 FROM duplicate_candidates WHERE status='pending' AND existing_run_id=?",
+                            (checked_run_id,)).fetchone():
+                raise ValidationStateConflictError("Offenes Duplikat.")
         stored = _insert_validation(
             conn,
             run_id=checked_run_id,
@@ -185,6 +248,13 @@ def validate_run(
             state=state,
             request_id=request_id,
         )
+        if check_current is not None:
+            conn.execute("""CREATE TABLE IF NOT EXISTS run_validation_automation (
+                validation_id INTEGER PRIMARY KEY REFERENCES run_validations(validation_id),
+                rule_json TEXT NOT NULL)""")
+            conn.execute("INSERT INTO run_validation_automation VALUES (?,?)",
+                         (stored.validation_id, json.dumps(rule, ensure_ascii=False, sort_keys=True)))
+            stored = _load_validation(conn, stored.validation_id)
     return stored
 
 
@@ -370,7 +440,7 @@ def _repeated_request(conn: sqlite3.Connection, run_id: int, request_id: str | N
         return None
     if not isinstance(request_id, str) or not request_id.strip():
         raise ValidationStateConflictError("Die eindeutige Anfragekennung fehlt.")
-    row = conn.execute(f"SELECT {_SELECT_COLUMNS} FROM run_validations WHERE run_id=? AND request_id=?", (run_id, request_id)).fetchone()
+    row = conn.execute(f"SELECT {_projection(conn)} FROM run_validations WHERE run_id=? AND request_id=?", (run_id, request_id)).fetchone()
     if row is None:
         return None
     record = _row_to_record(row)
@@ -382,16 +452,16 @@ def _repeated_request(conn: sqlite3.Connection, run_id: int, request_id: str | N
 def _effective_records(conn: sqlite3.Connection, run_id: int) -> list[RunValidation]:
     rows = conn.execute(
         f"""
-        SELECT {_SELECT_COLUMNS}
-        FROM run_validations AS candidate
-        WHERE candidate.run_id = ?
+        SELECT {_projection(conn)}
+        FROM run_validations
+        WHERE run_validations.run_id = ?
           AND NOT EXISTS (
               SELECT 1
               FROM run_validations AS newer
-              WHERE newer.run_id = candidate.run_id
-                AND newer.supersedes_validation_id = candidate.validation_id
+              WHERE newer.run_id = run_validations.run_id
+                AND newer.supersedes_validation_id = run_validations.validation_id
           )
-        ORDER BY candidate.validation_id ASC
+        ORDER BY run_validations.validation_id ASC
         """,
         (int(run_id),),
     ).fetchall()
@@ -404,7 +474,7 @@ def _records_for_runs(conn: sqlite3.Connection, run_ids: Sequence[int]) -> list[
         placeholders = ", ".join("?" for _ in chunk)
         rows = conn.execute(
             f"""
-            SELECT {_SELECT_COLUMNS}
+            SELECT {_projection(conn)}
             FROM run_validations
             WHERE run_id IN ({placeholders})
             ORDER BY validation_id ASC
@@ -479,7 +549,7 @@ def _insert_validation(
 def _load_validation(conn: sqlite3.Connection, validation_id: int) -> RunValidation | None:
     row = conn.execute(
         f"""
-        SELECT {_SELECT_COLUMNS}
+        SELECT {_projection(conn)}
         FROM run_validations
         WHERE validation_id = ?
         """,
@@ -493,7 +563,10 @@ def _load_validation(conn: sqlite3.Connection, validation_id: int) -> RunValidat
 def _row_to_record(row: sqlite3.Row) -> RunValidation:
     supersedes = row["supersedes_validation_id"]
     created_at = row["created_at_utc"]
-    return RunValidation(
+    rule = row["automatic_rule"] if "automatic_rule" in row.keys() else None
+    result_type = AutomaticRunValidation if rule else RunValidation
+    return result_type(
+        **({"automatic_rule": str(rule)} if rule else {}),
         validation_id=int(row["validation_id"]),
         run_id=int(row["run_id"]),
         operator_initials=str(row["operator_initials"]),

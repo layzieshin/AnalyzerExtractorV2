@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
+
 from pathlib import Path
 import hashlib
 import tempfile
@@ -128,7 +130,8 @@ class RuleSuiteController:
         return "\n".join(lines), starts
 
     def render_rule_pdf_page(self, pdf_path: str, *, page_index: int = 0, zoom: float = 1.0,
-                             expected_sha256: str = "") -> dict[str, Any]:
+                             expected_sha256: str = "", authoring_block: str = "",
+                             spans: dict | None = None) -> dict[str, Any]:
         """Preview a manually selected local PDF through the existing bounded renderer."""
         from .pdf_preview import render_pdf_page
         from .errors import PdfPreviewError
@@ -138,7 +141,10 @@ class RuleSuiteController:
         with tempfile.TemporaryDirectory(prefix="are-rule-original-") as temporary:
             snapshot = Path(temporary) / "selected.pdf"
             snapshot.write_bytes(source_bytes)
-            page = render_pdf_page("", str(snapshot), page_index=page_index, zoom=zoom)
+            extra = {}
+            if expected_sha256 and authoring_block and spans:
+                extra["proof"] = {"authoring_block": authoring_block, "spans": spans}
+            page = render_pdf_page("", str(snapshot), page_index=page_index, zoom=zoom, **extra)
         return {"source_path": str(path), "source_sha256": source_hash, "page": page}
 
     @staticmethod
@@ -476,6 +482,17 @@ class RuleSuiteController:
 
     def draft_content_revision(self, draft_path: str) -> str:
         return draft_content_revision(draft_path)
+
+    @contextmanager
+    def edit_revision(self, draft_path: str, expected_revision: str):
+        """Stage existing operations and publish only if the editor's revision still matches."""
+        if self.draft_content_revision(draft_path) != expected_revision:
+            raise RuleSuiteError("draft_revision_conflict")
+        with tempfile.TemporaryDirectory(prefix="are-rule-edit-") as folder:
+            copy = str(Path(folder) / Path(draft_path).name)
+            self.save_draft(copy, self.load_draft(draft_path))
+            yield copy
+            self.restore_draft_snapshot(draft_path, self.load_draft(copy), expected_revision=expected_revision)
 
     def restore_draft_snapshot(
         self,

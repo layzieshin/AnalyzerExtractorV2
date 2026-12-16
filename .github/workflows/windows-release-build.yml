@@ -14,7 +14,7 @@ jobs:
   qualify:
     name: Windows tests and packaged EXE
     runs-on: windows-2025
-    timeout-minutes: 40
+    timeout-minutes: 55
     env:
       PYTHONUTF8: '1'
       GIT_CONFIG_COUNT: '1'
@@ -24,6 +24,31 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install locked desktop client and Chromium
+        shell: pwsh
+        run: |
+          npm install --global pnpm@11.25.0 --ignore-scripts
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          pnpm --dir webclient install --frozen-lockfile --ignore-scripts
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          pnpm --dir webclient exec playwright install chromium --only-shell
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - name: Isolate WebView2 host dependencies
+        shell: pwsh
+        run: |
+          $venv = Join-Path $env:RUNNER_TEMP 'are-host'
+          python -m venv $venv
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $hostPython = Join-Path $venv 'Scripts/python.exe'
+          & $hostPython -m pip install -r webclient/requirements-host.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "ARE_WEBVIEW_PYTHON=$hostPython" >> $env:GITHUB_ENV
       - uses: actions/setup-python@v5
         with:
           python-version: '3.14.0'
@@ -41,8 +66,13 @@ jobs:
           # pytest tokenizes PYTEST_ADDOPTS with POSIX quoting, even on Windows.
           $report = (Join-Path $env:RUNNER_TEMP 'windows-tests.xml').Replace('\', '/')
           $env:PYTEST_ADDOPTS = '--capture=sys --junitxml="' + $report + '"'
-          python packaging/build_onedir.py
+          python packaging/build_onedir.py --webview
           exit $LASTEXITCODE
+      - name: Exercise the built client at 800x600, 125 percent and full HD
+        shell: pwsh
+        run: |
+          $env:ARE_TEST_PYTHON = (Get-Command python.exe).Source
+          pnpm --dir webclient run test --forbid-only
       - name: Check the downloadable ZIP against this revision
         shell: python
         run: |
@@ -55,15 +85,27 @@ jobs:
           dist = root / 'packaging/dist_output'
           delivery = pathlib.Path(os.environ['RUNNER_TEMP'], 'release-delivery')
           delivery.mkdir()
-          name = 'AnalyzerResultExtractorV2-v2.4.1-windows-x64.zip'
+          name = 'AnalyzerResultExtractorV2-v2.5.0-windows-x64.zip'
           package = delivery / name
           shutil.copyfile(dist / 'AnalyzerResultExtractorV2.zip', package)
           with zipfile.ZipFile(package) as z:
               assert z.testzip() is None
               prefix = 'AnalyzerResultExtractorV2/'
               info = json.loads(z.read(prefix+'build-info.json'))
-              assert info['version'] == '2.4.1' and info['base_commit'] == os.environ['GITHUB_SHA'] and info['dirty_snapshot'] is False, info['source_identity']
+              assert info['version'] == '2.5.0' and info['base_commit'] == os.environ['GITHUB_SHA'] and info['dirty_snapshot'] is False, info['source_identity']
               assert z.getinfo(prefix+'AnalyzerResultExtractorV2.exe').file_size > 0
+              host = prefix + '_internal/AREWebView/'
+              bundled = {n[len(host):]: hashlib.sha256(z.read(n)).hexdigest()
+                         for n in z.namelist() if n.startswith(host) and not n.endswith('/')}
+              assert bundled == info['webview']
+              assert {'AREWebView.exe', 'client/index.html', 'lib/Microsoft.Web.WebView2.Core.dll',
+                      'lib/Microsoft.Web.WebView2.WinForms.dll',
+                      'lib/runtimes/win-x64/native/WebView2Loader.dll'} <= bundled.keys()
+              for ext in ('.js', '.css'):
+                  assert any(n.startswith('client/assets/') and n.endswith(ext) for n in bundled)
+              for n in bundled:
+                  if n.startswith('client/'):
+                      assert z.read(host+n) == (root/'webclient/dist'/n.removeprefix('client/')).read_bytes()
               index = json.loads(z.read(prefix+'rules/index.json'))['assays']
               files = {r['ruleset_file'] for r in index}
               assert len(files) == len({r['assay_key'] for r in index}) == len(index) == 25

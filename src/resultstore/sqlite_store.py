@@ -225,7 +225,8 @@ def compute_report_id(
     return _hash_legacy_report_id(basis)
 
 
-def list_report_summaries(store_spec: dict[str, Any], *, limit: int = 50) -> dict[str, Any]:
+def list_report_summaries(store_spec: dict[str, Any], *, limit: int | None = 50,
+                          include_runs: bool = False) -> dict[str, Any]:
     status = get_result_store_status(store_spec)
     if not status.get("available"):
         return {"reports": [], "limit": limit, "total_returned": 0}
@@ -249,8 +250,12 @@ def list_report_summaries(store_spec: dict[str, Any], *, limit: int = 50) -> dic
         ),
         reverse=True,
     )
-    capped = summaries[: int(limit)]
-    return {"reports": capped, "limit": int(limit), "total_returned": len(capped)}
+    count = int(limit) if limit is not None else None
+    capped = summaries[:count]
+    if include_runs:
+        # Reuse the same read snapshot, not one full scan per report.
+        capped = [_report_detail_payload(row["report_id"], grouped[row["report_id"]]) for row in capped]
+    return {"reports": capped, "limit": count, "total_returned": len(capped)}
 
 
 def get_report_runs(store_spec: dict[str, Any], report_id: str) -> dict[str, Any] | None:

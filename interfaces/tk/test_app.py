@@ -1470,6 +1470,15 @@ def run_startup_smoke_check(project_root: str | Path | None = None) -> None:
     _ = load_runtime_config(root)
 
 
+def _webview_requested() -> bool:
+    if legacy_ui_enabled():
+        return False
+    requested = os.getenv("ARE_WEBVIEW", "").strip()
+    if getattr(sys, "frozen", False):
+        return requested != "0" and (Path(sys.executable).parent / "_internal" / "AREWebView").is_dir()
+    return requested == "1"
+
+
 def run_entry(module_file: str | Path) -> None:
     app_root = resolve_app_root(Path(module_file))
     if os.getenv("ARE_SMOKE_EXIT", "").strip() == "1":
@@ -1478,6 +1487,18 @@ def run_entry(module_file: str | Path) -> None:
         from rule_editor_main import RuleEditorWindow
 
         RuleEditorWindow(project_root=app_root).mainloop()
+    elif _webview_requested():
+        from interfaces.webview.desktop import run
+
+        try:
+            run(app_root)
+        except (OSError, RuntimeError):
+            if not getattr(sys, "frozen", False):
+                raise
+            from tkinter import messagebox
+            if messagebox.askyesno("WebView nicht verfügbar", "Bitte das vollständige Paket und die "
+                                   "Microsoft Edge WebView2-Laufzeit prüfen.\nKlassische Ansicht öffnen?"):
+                main(project_root=app_root)
     else:
         main(project_root=app_root)
 
