@@ -17,6 +17,19 @@ def _resolve_watch_input_path(
 
 
 @dataclass(frozen=True)
+class AutomaticRule:
+    enabled: bool = False
+    field: str = "VALIDATION"
+    expected: str = "Validationskriterien erfüllt"
+
+    def __post_init__(self):
+        if (type(self.enabled) is not bool or not isinstance(self.field, str)
+                or not self.field.strip() or len(self.field) > 250
+                or not isinstance(self.expected, str) or not self.expected.strip() or len(self.expected) > 500):
+            raise ValueError("Prüffeld und Vergleichswert müssen angegeben sein.")
+
+
+@dataclass(frozen=True)
 class DesktopSettings:
     output_mode: str
     sqlite_path: str
@@ -324,6 +337,7 @@ class RunValidationItem:
     revision_id: int = 0
     selection_id: int | None = None
     selection_token: str = ""
+    automatic_rule: dict | None = None
 
 
 @dataclass(frozen=True)
@@ -337,6 +351,7 @@ class ReportPdfPage:
     width: int
     height: int
     image_data: bytes
+    review: dict | None = None
 
 
 @dataclass(frozen=True)

@@ -37,7 +37,7 @@ def _bounded_scale(width: float, height: float, zoom: float) -> float:
                math.sqrt((MAX_PIXELS - 2 * MAX_DIMENSION * 2) / (width * height)))
 
 
-def _render_pdf_worker(pdf_path: str, page_index: int, zoom: float, output_dir: str) -> None:
+def _render_pdf_worker(pdf_path: str, page_index: int, zoom: float, output_dir: str, proof=None) -> None:
     """Spawn target. MuPDF is used only on this child process's main thread.
 
     No document, page, pixmap, or Tk object crosses the process boundary. The
@@ -69,6 +69,15 @@ def _render_pdf_worker(pdf_path: str, page_index: int, zoom: float, output_dir: 
                 raise PdfPreviewError("Die PDF-Seite ueberschreitet die sichere Vorschaugroesse.")
             (folder / "page.ppm").write_bytes(image)
             result = {"page_index": page_index, "page_count": count, "zoom": scale, "width": width, "height": height}
+            if proof:
+                try:
+                    from src.jobcontroller.api import review_evidence
+                    evidence = json.dumps(review_evidence(document, proof), ensure_ascii=False).encode()
+                    if len(evidence) <= 4_000_000:
+                        (folder / "review.json").write_bytes(evidence)
+                except Exception:
+                    # Missing evidence must never result in an inferred location.
+                    pass
     except Exception as exc:
         message = str(exc) if isinstance(exc, PdfPreviewError) else "Die PDF ist unlesbar oder beschaedigt."
         result = {"error": message}
@@ -84,7 +93,7 @@ def _stop_process(process: object) -> None:
         process.join(timeout=0.5)
 
 
-def render_pdf_page(report_id: str, pdf_path: str, *, page_index: int, zoom: float) -> ReportPdfPage:
+def render_pdf_page(report_id: str, pdf_path: str, *, page_index: int, zoom: float, proof=None) -> ReportPdfPage:
     """Internal bounded renderer; callers must first resolve a report's source.
 
     One application-wide render slot prevents unbounded process creation. The
@@ -116,7 +125,7 @@ def render_pdf_page(report_id: str, pdf_path: str, *, page_index: int, zoom: flo
             try:
                 process = multiprocessing.get_context("spawn").Process(
                     target=_render_pdf_worker,
-                    args=(str(path), page_index, requested_zoom, temporary),
+                    args=(str(path), page_index, requested_zoom, temporary) + ((proof,) if proof else ()),
                     daemon=True,
                 )
                 process.start()
@@ -149,7 +158,11 @@ def render_pdf_page(report_id: str, pdf_path: str, *, page_index: int, zoom: flo
                     raise ValueError("invalid_preview_image")
                 if _file_identity(path) != identity:
                     raise PdfPreviewError("Die PDF wurde waehrend des Ladens geaendert. Bitte aktualisieren.")
-                return ReportPdfPage(report_id, page_index, count, float(scale), width, height, image)
+                review_file = folder / "review.json"
+                review = None
+                if proof and review_file.exists() and review_file.stat().st_size <= 4_000_000:
+                    review = json.loads(review_file.read_bytes())
+                return ReportPdfPage(report_id, page_index, count, float(scale), width, height, image, review)
             finally:
                 if process is not None:
                     if started:

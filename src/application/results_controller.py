@@ -435,14 +435,15 @@ class ResultsController:
             return None
         return _to_run_item(_named_rows([raw], self._project_root)[0], project_root=self._project_root)
 
-    def list_recent_reports(self, *, limit: int = 50, store_path: str | None = None) -> list[ReportSummaryItem]:
+    def list_recent_reports(self, *, limit: int | None = 50, store_path: str | None = None) -> list[ReportSummaryItem]:
         spec = self._capture_store(store_path)
-        raw = list_report_summaries(spec, limit=limit)
+        raw = (list_report_summaries(spec, limit=None, include_runs=True)
+               if limit is None else list_report_summaries(spec, limit=limit))
         prepared: list[tuple[dict[str, Any], list[dict[str, Any]]]] = []
         all_run_ids: list[int] = []
         for row in raw.get("reports") or []:
             report_id = str(row.get("report_id") or "")
-            detail_raw = get_report_runs(spec, report_id) if report_id else None
+            detail_raw = row if "runs" in row else (get_report_runs(spec, report_id) if report_id else None)
             runs = _named_rows(list(detail_raw.get("runs") or []), self._project_root) if detail_raw else []
             prepared.append((row, runs))
             all_run_ids.extend(_run_ids(runs))
@@ -764,14 +765,29 @@ class ResultsController:
         expected_selection_token: str | None = None,
         store_path: str | None = None,
         request_id: str | None = None,
+        require_verified_pdf: bool = False,
     ) -> RunValidationItem:
+        from contextlib import ExitStack
+        from src.ingestion.api import verified_pdf_source
+
         spec = self._capture_store(store_path)
-        self._require_run_in_report(report_id, run_id, store_spec=spec)
-        try:
-            record = validate_run(spec, int(run_id), operator_initials, comment,
-                expected_selection_token=expected_selection_token, request_id=request_id, project_root=str(self._project_root))
-        except ResultValidationError as exc:
-            raise _map_validation_error(exc) from exc
+        row = self._require_run_in_report(report_id, run_id, store_spec=spec)
+        with ExitStack() as evidence:
+            if require_verified_pdf:
+                detail = self.get_report_detail(report_id, store_path=spec["path"])
+                if (not detail or detail.path_status in {"ambiguous", "unavailable"}
+                        or len(detail.pdf_sha256 or "") != 64 or detail.pdf_sha256 != row.get("pdf_sha256")):
+                    raise PdfPreviewError("Original-PDF ist nicht mehr eindeutig nachweisbar.")
+                try:
+                    evidence.enter_context(verified_pdf_source(self._project_root, detail.pdf_path,
+                                                               detail.pdf_sha256, job_id=detail.job_id))
+                except (OSError, RuntimeError, ValueError) as exc:
+                    raise PdfPreviewError("Original-PDF fehlt oder wurde geändert.") from exc
+            try:
+                record = validate_run(spec, int(run_id), operator_initials, comment,
+                    expected_selection_token=expected_selection_token, request_id=request_id, project_root=str(self._project_root))
+            except ResultValidationError as exc:
+                raise _map_validation_error(exc) from exc
         return _to_validation_item(record)
 
     def correct_report_run(
@@ -865,6 +881,23 @@ class ResultsController:
         return pdf_path
 
     def render_report_pdf_page(self, report_id: str, *, page_index: int = 0, zoom: float = 1.0, store_path: str | None = None) -> ReportPdfPage:
+        return self._render_report(report_id, page_index, zoom, store_path)
+
+    def render_validation_page(self, case: ValidationQueueItem, page_index: int, *, evidence: bool = False) -> ReportPdfPage:
+        spec = self._capture_store(case.store_path)
+        row = self._require_run_in_report(case.report_id, case.run_id, store_spec=spec)
+        if (row["selection_token"] != case.selection_token or row.get("revision_error")
+                or (row.get("pending_revision") or {}).get("revision_id") !=
+                (case.comparison.revision_id if case.comparison else None)):
+            raise ValidationConflictError("Messung geändert. Bitte aktualisieren.")
+        selected = next((rev["result"] for rev in row["result_revisions"]
+                         if rev["revision_id"] == case.revision_id), row["source_provenance"])
+        proof = {"snapshot": selected, "payload": row["payload"], "assay_key": row["assay_key"],
+                 "block_hash": row.get("assay_block_hash"), "pdf_sha256": row.get("pdf_sha256")}
+        return self._render_report(case.report_id, page_index, 2.0, case.store_path,
+                                   expected_hash=proof["pdf_sha256"] or "", proof=proof if evidence else None)
+
+    def _render_report(self, report_id, page_index, zoom, store_path, *, expected_hash=None, proof=None):
         """Resolve a report through ingestion, then render it in an isolated process."""
         detail = self.get_report_detail(report_id, store_path=store_path)
         if detail is None:
@@ -873,6 +906,8 @@ class ResultsController:
             raise PdfPreviewError("Die PDF-Quelle ist nicht eindeutig. Bitte den Import klaeren.")
         if detail.path_status == "unavailable":
             raise PdfPreviewError("Der verifizierte PDF-Ort ist nicht mehr verfügbar. Bitte PDF wiederfinden.")
+        if expected_hash is not None and (len(expected_hash) != 64 or detail.pdf_sha256 != expected_hash):
+            raise PdfPreviewError("Der Originalnachweis für diese Messung fehlt.")
         if len(detail.pdf_sha256 or "") == 64:
             from src.ingestion.api import verified_pdf_source
             from .pdf_preview import MAX_PDF_BYTES
@@ -884,7 +919,8 @@ class ResultsController:
                 with tempfile.TemporaryDirectory(prefix="arev2-report-snapshot-") as temporary:
                     snapshot = Path(temporary) / "source.pdf"
                     snapshot.write_bytes(payload)
-                    return render_pdf_page(detail.report_id, str(snapshot), page_index=page_index, zoom=zoom)
+                    return render_pdf_page(detail.report_id, str(snapshot), page_index=page_index, zoom=zoom,
+                                           **({"proof": proof} if proof else {}))
             except (OSError, RuntimeError, ValueError) as exc:
                 raise PdfPreviewError("PDF fehlt oder entspricht nicht dem gespeicherten Original-SHA.") from exc
         path = str(detail.current_pdf_path or detail.pdf_path or "").strip()
@@ -1156,6 +1192,7 @@ def _to_validation_item(record: RunValidation) -> RunValidationItem:
         revision_id=record.revision_id,
         selection_id=record.selection_id,
         selection_token=record.selection_token,
+        automatic_rule=json.loads(record.automatic_rule) if getattr(record, "automatic_rule", "") else None,
     )
 
 

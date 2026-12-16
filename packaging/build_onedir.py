@@ -85,9 +85,92 @@ SECRET_NAME_MARKERS = (
 )
 
 
+HOST_NAME = "AREWebView"
+HOST_LIBS = ("Microsoft.Web.WebView2.Core.dll", "Microsoft.Web.WebView2.WinForms.dll",
+             "runtimes/win-x64/native/WebView2Loader.dll")
+
+
+def _webview_inputs() -> set[Path]:
+    root = PROJECT_ROOT / "webclient"
+    dist = root / "dist"
+    paths = {root / name for name in ("package.json", "pnpm-lock.yaml", "tsconfig.json", "index.html",
+                                       "vite.config.ts", "requirements-host.txt")}
+    paths.update(p for p in (root / "src").rglob("*") if p.suffix in {".vue", ".ts", ".css"})
+    entry = dist / "index.html"
+    html = entry.read_text(encoding="utf-8")
+    paths.add(entry)
+    for ext in ("css", "js"):
+        assets = [p for p in (dist / "assets").glob(f"index-*.{ext}") if f'"/assets/{p.name}"' in html
+                  or f'"./assets/{p.name}"' in html]
+        if len(assets) != 1:
+            raise SystemExit(f"[preflight] expected one linked WebView {ext} asset")
+        paths.add(assets[0])
+    return paths
+
+
+def _webview_toolchain() -> tuple[str, Path]:
+    python = os.environ.get("ARE_WEBVIEW_PYTHON") or sys.executable
+    check = """import sys, importlib.metadata as m, importlib.util as u
+from pathlib import Path
+assert sys.platform == 'win32' and sys.maxsize > 2**32
+for pin in Path('webclient/requirements-host.txt').read_text(encoding='utf-8').splitlines():
+    name, version = pin.strip().split('==')
+    if m.version(name) != version:
+        raise SystemExit('Wrong WebView dependency version: ' + name)
+print(Path(u.find_spec('webview').origin).parent / 'lib')"""
+    lib = Path(subprocess.check_output([python, "-B", "-X", "utf8", "-c", check],
+                                       cwd=PROJECT_ROOT, encoding="utf-8").strip())
+    for name in HOST_LIBS:
+        _require_file(lib / name)
+    return python, lib
+
+
+def _build_webview(python: str, lib: Path) -> None:
+    print("[build] isolated WebView2 host")
+    work = WORK_ROOT / "webview"
+    internal = APP_DIR / "_internal"
+    target = internal / HOST_NAME
+    _run([python, "-B", "-m", "PyInstaller", "--noconfirm", "--onedir", "--console",
+          "--name", HOST_NAME, "--specpath", str(work), "--workpath", str(work),
+          "--distpath", str(internal), "--collect-all", "pythonnet", "--collect-all", "clr_loader",
+          "--hidden-import", "clr", "--exclude-module", "webview",
+          str(PROJECT_ROOT / "interfaces/webview/host.py")], cwd=PROJECT_ROOT)
+    for name in HOST_LIBS:
+        dst = target / "lib" / name
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(lib / name, dst)
+    dist = PROJECT_ROOT / "webclient" / "dist"
+    for src in _webview_inputs():
+        if src.is_relative_to(dist):
+            dst = target / "client" / src.relative_to(dist)
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(src, dst)
+
+
+def _host_manifest() -> dict[str, str]:
+    host = APP_DIR / "_internal" / HOST_NAME
+    for p in (host / f"{HOST_NAME}.exe", host / "client/index.html", *(host / "lib" / n for n in HOST_LIBS)):
+        _require_file(p)
+    return {p.relative_to(host).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+            for p in host.rglob("*") if p.is_file()}
+
+
+def _probe_webview() -> None:
+    print("[verify] starting WebView2 and waiting for the local client's startup request")
+    host = APP_DIR / "_internal" / HOST_NAME
+    result = subprocess.run([str(host / f"{HOST_NAME}.exe"), "--probe"], cwd=host, check=True,
+                            stdin=subprocess.DEVNULL, capture_output=True, timeout=60, text=True)
+    if result.stdout.strip() != "ARE_WEBVIEW_READY":
+        raise SystemExit("[verify] no startup request received from the bundled WebView client")
+
+
 def main() -> None:
     args = _parse_args()
     os.chdir(PROJECT_ROOT)
+    host = None
+    if getattr(args, "webview", False):
+        host = _webview_toolchain()
+        _run(["pnpm.cmd", "--dir", "webclient", "run", "build"], cwd=PROJECT_ROOT)
     inputs = _product_inputs()
     _preflight()
     _assert_inputs_unchanged(inputs)
@@ -96,10 +179,15 @@ def main() -> None:
     _run_pyinstaller(diet_experiment=args.diet_experiment)
     _prune_unneeded_bundle_payload()
     _prepare_runtime_tree()
+    if host:
+        _build_webview(*host)
+        build_info["webview"] = _host_manifest()
     _assert_inputs_unchanged(inputs)
     _write_build_info(build_info)
     _verify_bundle()
     _run_bundle_smoke_check()
+    if host:
+        _probe_webview()
     _write_zip()
     _print_size_report()
     print(f"[build] done: {APP_DIR}")
@@ -108,6 +196,7 @@ def main() -> None:
 
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Build AREV2 onedir bundle")
+    parser.add_argument("--webview", action="store_true", help="Build and qualify the local WebView2 desktop")
     parser.add_argument(
         "--diet-experiment",
         action="store_true",
@@ -141,6 +230,8 @@ def _product_inputs() -> list[dict[str, object]]:
     runtime_dirs = {"jobs", "locks", "input", "output", "storage", "__pycache__", ".tmp", ".pytest_cache", "build", "dist"}
     paths = {PROJECT_ROOT / "pyproject.toml", PROJECT_ROOT / "README.md", PROJECT_ROOT / "packaging" / "build_onedir.py"}
     paths.update(PROJECT_ROOT.glob("*.py"))
+    if (PROJECT_ROOT / "webclient/dist/index.html").is_file():
+        paths.update(_webview_inputs())
     for package in ("src", "interfaces", "rule_editor"):
         paths.update(path for path in (PROJECT_ROOT / package).rglob("*") if path.is_file()
                      and not any(part.casefold() in runtime_dirs for part in path.relative_to(PROJECT_ROOT).parts[:-1])
@@ -308,10 +399,16 @@ def _verify_bundle() -> None:
     if build_info.get("version") != declared or build_info.get("source_tree_fingerprint") != _fingerprint(build_info.get("inputs", [])):
         raise SystemExit("[verify] product version or input fingerprint differs from build metadata")
     for item in build_info["inputs"]:
+        if "webview" in build_info and str(item["path"]).startswith("webclient/dist/"):
+            asset = "client/" + str(item["path"]).removeprefix("webclient/dist/")
+            if build_info["webview"].get(asset) != item["sha256"]:
+                raise SystemExit("[verify] bundled client differs from qualified inputs")
         if str(item["path"]).startswith("rules/"):
             target = APP_DIR / str(item["path"])
             if not target.resolve().is_relative_to(APP_DIR.resolve()) or hashlib.sha256(target.read_bytes()).hexdigest() != item["sha256"]:
                 raise SystemExit("[verify] bundled rule bytes differ from qualified input bytes")
+    if "webview" in build_info and _host_manifest() != build_info["webview"]:
+        raise SystemExit("[verify] WebView2 host manifest differs")
     _require_dir(APP_DIR / "jobs")
     _require_dir(APP_DIR / "output" / "final")
     _require_dir(APP_DIR / "input" / "watch")

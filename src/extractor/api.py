@@ -3,7 +3,22 @@ from __future__ import annotations
 from src.ruleresolver.api import RuleSet
 from .extractor import ExtractionError, Extractor, AssayRecord
 
-__all__ = ["AssayRecord", "ExtractionError", "extract_record"]
+__all__ = ["AssayRecord", "ExtractionError", "extract_record", "capture_spans"]
+
+
+def capture_spans(text: str, extract_rules: dict, payload: dict) -> dict[str, tuple[int, int]]:
+    """Replay the same field searches. Never infer a position from a stored value."""
+    spans = {}
+    keys = [field["key"] for field in extract_rules["fields"]]
+    if len(set(keys)) != len(keys):
+        return {}
+    try:
+        Extractor()._extract_fields(text, extract_rules, spans=spans)
+    except ExtractionError as exc:
+        if not exc.missing_fields:
+            return {}
+    return {key: (start, end) for key, (start, end) in spans.items()
+            if text[start:end] == payload.get(key)}
 
 def extract_record(assay_text: str, ruleset: RuleSet, device_id: str = "DEFAULT_DEVICE") -> AssayRecord:
     """Public API (Extractor)

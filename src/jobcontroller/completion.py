@@ -3,9 +3,36 @@ from __future__ import annotations
 
 import json
 import os
+import re
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 
 from src.resultstore.api import get_processing_output_evidence
+
+
+_session = ContextVar("new_import", default=None)
+
+
+@contextmanager
+def new_import_scope(job_id):
+    """Only a live pipeline invocation can supply the original blocks. Never persist/replay."""
+    token = _session.set((job_id, set()))
+    try:
+        yield
+    finally:
+        _session.reset(token)
+
+
+def _record_positive_blocks(job_id, blocks, hashes):
+    session = _session.get()
+    if session is None or session[0] != job_id:
+        return
+    for key, block in blocks.items():
+        # A first positive extraction alone is not proof: inspect every status in that block.
+        markers = list(re.finditer(r"\bValidationskriterien\b", block, re.I))
+        if markers and all(re.match(r"\s+(?:erfüllt|erfuellt)\b", block[m.end():]) for m in markers):
+            session[1].add(hashes[key])
 
 
 def _path(value):
@@ -98,7 +125,12 @@ def verify_completed_job(project_root, job_id, *, expected_sha256, expected_pdf_
                 return result
         result = {"complete": True, "reason": "", "kind": "sqlite_plan" if plan is not None else "legacy_sqlite_receipt"}
         if include_outputs:
+            session = _session.get()
+            positive = session[1] if session and session[0] == job_id else ()
+            result["fresh_positive_ids"] = [out["run_id"] for write, out in outputs
+                                            if out["status"] == "inserted" and write["assay_block_hash"] in positive]
             result.update(run_ids=sorted({output["run_id"] for _, output in outputs if output["status"] != "duplicate_pending"}),
+                          inserted_run_ids=[output["run_id"] for _, output in outputs if output["status"] == "inserted"],
                           duplicate_pending=any(output["status"] == "duplicate_pending" for _, output in outputs))
         return result
     except (OSError, ValueError, TypeError, KeyError, AttributeError):

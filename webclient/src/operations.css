@@ -1,0 +1,32 @@
+.desk .confirmAction{padding:24px;width:min(510px,94vw);max-height:92dvh;border:1px solid var(--line);border-radius:14px;color:#102535}
+.confirmAction::backdrop{background:#10253599}
+.archiveCheck{max-height:34vh;overflow:auto;margin:8px 0}
+.desk .confirmAction .bar{margin-top:24px}
+.desk .plate,.desk .pointInfo{border:1px solid #d5e0e8;background:#f8fbfc;border-radius:8px;padding:14px;overflow-wrap:anywhere}
+.desk .plate+.plate,.desk .plateFile{margin-top:8px}
+.desk .plateFile{border-top:1px solid #d5e0e8;padding-top:8px}
+.desk .pre{white-space:pre-wrap;max-height:30vh;overflow:auto}
+.desk .okText{color:#087270}
+.desk .attention{color:#924e00}
+.desk .chosen,.desk .stats .tabs .active{background:#dff2ef;color:#075d5c}
+.chart svg{width:100%;height:auto;max-height:42vh;touch-action:none;cursor:grab;font:14px system-ui;fill:#415b70}
+.chart circle{cursor:pointer}
+.chart details{font-size:.92em;line-height:1.75}
+.qcMetrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:16px 0;color:#50657a}
+.qcMetrics div{background:#f1f6fa;padding:14px;border-radius:8px;font-size:.92em;overflow-wrap:anywhere}
+.qcMetrics strong{display:block;color:#143249;font-size:1.36em;margin:4px 0}
+.desk .stats .tabs{flex-wrap:wrap}
+.desk nav{overflow-y:auto;scrollbar-width:thin}
+@media(max-height:700px){
+ .desk nav{gap:3px}
+ .desk nav .brand{margin-bottom:5px}
+ .desk nav button{padding:9px}
+ .desk .nav-info{padding:4px 8px;line-height:1.6}
+ .desk .stats{gap:9px}
+ .desk .stats article{padding:12px}
+ .desk .stats .tabs button{padding:7px}
+ .desk .stats .bar{gap:6px}
+ .qcMetrics{margin:8px 0;gap:6px}
+ .qcMetrics div,.desk .pointInfo{padding:8px}
+ .qcMetrics strong{font-size:1.19em;margin:2px 0}
+}

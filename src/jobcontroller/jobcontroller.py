@@ -311,6 +311,9 @@ class JobController:
                 block_dumps[k] = str(p)
                 block_hashes[k] = self._hash_text(block)
 
+            if existing is None and not binding:
+                from .completion import _record_positive_blocks
+                _record_positive_blocks(job_id, blocks, block_hashes)
             state["steps"].append({"step": "debug_blocks", "block_dumps": block_dumps})
             self._save_state(state_path, state)
 

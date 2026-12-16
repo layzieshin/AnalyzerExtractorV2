@@ -20,6 +20,64 @@ def _load_build_onedir():
     return module
 
 
+def test_webview_frozen_start_uses_only_packaged_host(monkeypatch, tmp_path):
+    import sys
+    from interfaces.tk import test_app
+    from interfaces.webview.desktop import host_command
+
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "ARE.exe"))
+    monkeypatch.delenv("ARE_WEBVIEW", raising=False)
+    monkeypatch.delenv("ARE_LEGACY_UI", raising=False)
+    monkeypatch.setenv("ARE_WEBVIEW_PYTHON", "other.exe")
+    assert not test_app._webview_requested()
+    host = tmp_path / "_internal/AREWebView"
+    host.mkdir(parents=True)
+    assert test_app._webview_requested()
+    command, folder, env = host_command()
+    assert command == [str(host / "AREWebView.exe")]
+    assert folder == host
+    assert env["PYINSTALLER_RESET_ENVIRONMENT"] == "1"
+    monkeypatch.setenv("ARE_WEBVIEW", "0")
+    assert not test_app._webview_requested()
+    monkeypatch.setenv("ARE_WEBVIEW", "1")
+    monkeypatch.setenv("ARE_LEGACY_UI", "true")
+    assert not test_app._webview_requested()
+
+
+def test_frozen_webview_rejects_missing_or_damaged_script(tmp_path):
+    from interfaces.webview.desktop import _check_packaged_client
+
+    host = tmp_path / "_internal/AREWebView"
+    (host / "client/assets").mkdir(parents=True)
+    script = host / "client/assets/index-test.js"
+    (host / "client/index.html").write_bytes(b"html")
+    (tmp_path / "build-info.json").write_text(json.dumps({"webview": {
+        "client/index.html": hashlib.sha256(b"html").hexdigest(),
+        "client/assets/index-test.js": hashlib.sha256(b"js").hexdigest()}}))
+    with pytest.raises(RuntimeError):
+        _check_packaged_client(host)
+    script.write_bytes(b"other")
+    with pytest.raises(RuntimeError):
+        _check_packaged_client(host)
+    script.write_bytes(b"js")
+    _check_packaged_client(host)
+
+
+def test_webview_manifest_requires_complete_host(tmp_path, monkeypatch):
+    build = _load_build_onedir()
+    monkeypatch.setattr(build, "APP_DIR", tmp_path)
+    root = tmp_path / "_internal/AREWebView"
+    for name in ("client/index.html", "AREWebView.exe", *("lib/" + dll for dll in build.HOST_LIBS)):
+        file = root / name
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_bytes(b"synthetic")
+    hashes = build._host_manifest()
+    assert hashes["client/index.html"] == hashlib.sha256(b"synthetic").hexdigest()
+    (root / "client/index.html").write_bytes(b"modified")
+    assert build._host_manifest() != hashes
+
+
 def test_build_onedir_entry_point_is_test_app_main() -> None:
     build = _load_build_onedir()
     assert build.ENTRY_POINT.name == "test_app_main.py"

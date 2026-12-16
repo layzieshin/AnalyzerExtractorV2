@@ -1,12 +1,12 @@
 # PDF Ergebnis-Extractor (Projekt)
 
-- Projektversion: **2.4.1**; aktueller Prüf-/Freigabestand unter `docs/TESTBASELINE.md`
+- Projektversion: **2.5.0** · [WebView2 für Windows](docs/WEBVIEW_PILOT.md)
 
-Update von 2.4.0: Alle Instanzen schließen und den bisherigen Programm- und Datenbestand sichern.
+Update von 2.4.1: Alle Instanzen schließen und den bisherigen Programm- und Datenbestand sichern.
 Das ZIP separat entpacken. Im Programmordner nur `AnalyzerResultExtractorV2.exe`, den gesamten
 Ordner `_internal` und `build-info.json` durch die zusammengehörigen neuen Versionen ersetzen.
 Bestehende Regeln, Datenbank, Einstellungen, Aufträge und Ausgaben bleiben erhalten. Beim
-Neustart muss der Fenstertitel 2.4.1 anzeigen.
+Neustart erscheint die Kürzeleingabe. Die Version steht in `build-info.json`.
 - Neu: [Monatsarchiv und PDF wiederfinden](docs/MONTHLY_ARCHIVE.md) – **Ergebnisse → Eingang aufräumen**, optionaler Monatsmodus unter **Einstellungen → Import**. Der bisherige Sofortarchivmodus bleibt kompatibel.
 - Windows 11 Zielumgebung
 - `src/` ist Project Root (in PyCharm markieren)
@@ -17,6 +17,9 @@ Neustart muss der Fenstertitel 2.4.1 anzeigen.
 - Tests liegen unter `/tests` (pytest)
 
 ## Start
+
+Das [lokale WebView2-Paket mit Prüfplatz, RuleSuite, Statistik, Archiv und zuschaltbarer Autovalidierung](docs/WEBVIEW_PILOT.md) wird mit `--webview` gebaut. ZIP vollständig entpacken; der klassische Start bleibt verfügbar.
+Das Windows-Release startet die WebView2-Oberfläche. Der Quellstart verwendet ohne `ARE_WEBVIEW=1` weiterhin Tk.
 
 ### Feldversuch / Produkt-UI (empfohlen)
 

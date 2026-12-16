@@ -40,7 +40,7 @@ class Extractor:
             raise ExtractionError("lot_id not found")
         return (m.group(1) if m.groups() else m.group(0)).strip()
 
-    def _extract_fields(self, text: str, extract_rules: Dict[str, Any]) -> Dict[str, Any]:
+    def _extract_fields(self, text: str, extract_rules: Dict[str, Any], *, spans=None) -> Dict[str, Any]:
         fields = extract_rules.get("fields", [])
         if not isinstance(fields, list) or not fields:
             raise ExtractionError("extract_rules.fields missing/empty")
@@ -88,6 +88,10 @@ class Extractor:
 
             captured = m.group(1) if m.groups() else m.group(0)
             value = captured.strip() if captured is not None else None
+            if spans is not None and value and text.endswith(search_text):
+                group = 1 if m.groups() else 0
+                offset = len(text) - len(search_text) + m.start(group) + len(captured) - len(captured.lstrip())
+                spans[key] = (offset, offset + len(value))
             if value is None or value == "":
                 empty_keys.append(str(key))
             out[key] = value

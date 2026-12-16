@@ -202,6 +202,15 @@ class ExtractionController:
         job = retry_failed(self._project_root, job_id)
         return _to_processing_item(job)
 
+    def retry_diagnosis(self, item: JobDiagnosisItem, settings: DesktopSettings) -> ProcessingOutcome:
+        """Claim only the failed source the user inspected; never drain the queue."""
+        if (settings != self._settings_provider() or item.queue_status != "FAILED"
+                or item.retry_kind != "full_processing" or self.get_job_diagnosis(item.job_id) != item):
+            raise ApplicationWatchError("Diagnose oder Einstellungen geändert.")
+        return _to_processing_outcome(process_next_pending(
+            self._project_root, self._processing_config(settings), submit_func=self._submit_func,
+            job_id=item.job_id, retry_failed=True, expected_pdf_path=item.pdf_path))
+
     def retry_excel_export(self, job_id: str) -> ProcessingOutcome:
         result = retry_excel_export(self._project_root, job_id)
         details = getattr(result, "details", {})
@@ -224,6 +233,15 @@ class ExtractionController:
             submit_func=self._submit_func,
         )
         return _to_processing_outcome(result)
+
+    def process_registered(self, record: ImportRecordItem, settings: DesktopSettings) -> ProcessingOutcome:
+        """Claim only the newly registered source; never drain pre-existing jobs."""
+        if not record.processing_job_id or not record.content_sha256 or settings != self._settings_provider():
+            raise ApplicationWatchError("Importkontext geändert.")
+        return _to_processing_outcome(process_next_pending(
+            self._project_root, self._processing_config(settings), submit_func=self._submit_func,
+            job_id=record.processing_job_id, expected_sha256=record.content_sha256,
+            expected_pdf_path=record.original_path))
 
     def retry_identity_job(self, job_id: str, *, pdf_path: str, expected_sha256: str,
                            store_path: str, device_id: str) -> ProcessingOutcome:

@@ -1,0 +1,19 @@
+:root{font:14px "Segoe UI",sans-serif;color:#172a3d;background:#f2f5f7;--teal:#176f72;--line:#d3dee6;--muted:#536678;--selected:#edf6f6}
+*{box-sizing:border-box}
+body{margin:0;overflow:hidden}
+button,input,textarea{font:inherit;color:inherit}
+button{border:1px solid var(--line);border-radius:6px;cursor:pointer;background:white;padding:8px 12px;font-weight:600;display:inline-flex;align-items:center;justify-content:center;gap:7px}
+button:hover:enabled{background:#edf6f6;color:#12595d}
+button:disabled{opacity:.52;cursor:default}
+button.primary{background:var(--teal);color:white;border-color:transparent}
+button.primary:hover:enabled{background:#12595d;color:white}
+:focus-visible{outline:2px solid #289ba0;outline-offset:1px}
+.login{background:#102535;display:grid;place-items:center;height:100dvh}
+.login form{width:420px;padding:36px;border-radius:12px;background:white}
+.login label{display:block;font-weight:600;margin:26px 0 16px}
+.login input,.login button{width:100%;padding:11px;border-radius:6px}
+.login input{display:block;margin-top:8px;border:1px solid #aebdca}
+.login p{color:var(--muted)}
+.brand{display:flex;align-items:center;gap:11px;font-size:19px}
+.brand i{font-style:normal;background:#198486;font-size:21px;border-radius:8px;display:grid;place-items:center;width:34px;height:34px;color:#fff}
+.error{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:#fff1ef;color:#97232e;padding:15px;border-radius:6px}
