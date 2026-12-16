@@ -540,6 +540,55 @@ def _insert_legacy_run(
     )
 
 
+@pytest.mark.parametrize("collides_with_legacy", [False, True])
+def test_report_detail_matches_bulk_snapshot_without_projecting_foreign_modern_runs(
+    tmp_path, monkeypatch, collides_with_legacy,
+):
+    from unittest.mock import Mock
+
+    import src.resultstore.sqlite_store as owner
+
+    db = tmp_path / "runs.sqlite3"
+    _create_legacy_only_db(db)
+    spec = _store_spec(db)
+    legacy = str(tmp_path / "legacy.pdf")
+    first_pdf, second_pdf = (str(tmp_path / name) for name in ("first.pdf", "second.pdf"))
+    anchor = "2026-01-01T10:00:00Z"
+    legacy_id = compute_report_id("", pdf_path=legacy, created_at=anchor)
+    assert len(legacy_id) == 16
+    target = legacy_id if collides_with_legacy else "requested-job"
+    other_case = target.upper() if target.upper() != target else "foreign-case"
+    with sqlite3.connect(db) as conn:
+        for job, pdf, created in [
+            (f"\u2003\t{target}\u00a0", first_pdf, "2026-01-02T10:00:00Z"),
+            ("foreign-job", first_pdf, anchor),
+            (None, legacy, anchor),
+            (target, second_pdf, anchor),
+            ("\u3000\r", legacy, "2026-01-01T10:00:03Z"),
+            (other_case, second_pdf, anchor),
+            ("", legacy, "2026-01-01T10:00:04Z"),
+            (None, str(tmp_path / "uncertain.pdf"), "not-a-timestamp"),
+        ]:
+            _insert_legacy_run(conn, job_id=job, pdf_path=pdf, created_at=created)
+        conn.execute("UPDATE runs SET payload_json=? WHERE id=4", ('{"value": false}',))
+    expected = {item["report_id"]: item for item in list_report_summaries(spec, limit=None, include_runs=True)["reports"]}
+    project = Mock(wraps=owner.project_run)
+    monkeypatch.setattr(owner, "project_run", project)
+
+    actual = get_report_runs(spec, f"\t{target}\u2003")
+
+    assert actual == expected[target]
+    assert actual["pdf_path"] == first_pdf
+    assert [row["id"] for row in actual["runs"]] == ([3, 4, 5, 7, 1] if collides_with_legacy else [4, 1])
+    assert next(row for row in actual["runs"] if row["id"] == 4)["payload"] == {"value": False}
+    assert [call.args[1]["id"] for call in project.call_args_list] == [1, 3, 4, 5, 7, 8]
+
+    if not collides_with_legacy:
+        project.reset_mock()
+        assert get_report_runs(spec, legacy_id) == expected[legacy_id]
+        assert [call.args[1]["id"] for call in project.call_args_list] == [3, 5, 7, 8]
+
+
 def test_legacy_same_path_within_window_groups(tmp_path: Path):
     db = tmp_path / "legacy.sqlite3"
     _create_legacy_only_db(db)

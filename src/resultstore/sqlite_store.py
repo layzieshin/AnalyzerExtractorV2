@@ -273,7 +273,7 @@ def get_report_runs(store_spec: dict[str, Any], report_id: str) -> dict[str, Any
         return None
 
     with _connect_readonly(path) as conn:
-        grouped = _group_runs_into_reports(conn, select_cols, columns)
+        grouped = _group_runs_into_reports(conn, select_cols, columns, report_id=target)
     matched = grouped.get(target)
     if not matched:
         return None
@@ -463,8 +463,19 @@ def _group_runs_into_reports(
     conn: sqlite3.Connection,
     select_cols: list[str],
     columns: list[str],
+    *,
+    report_id: str | None = None,
 ) -> dict[str, list[dict[str, Any]]]:
-    rows = conn.execute(f"SELECT rowid, {', '.join(select_cols)} FROM runs").fetchall()
+    query = f"SELECT rowid, {', '.join(select_cols)} FROM runs"
+    parameters: tuple[str, ...] = ()
+    if report_id is not None and "job_id" in columns:
+        # A modern job ID may equal a legacy cluster hash. Keep every legacy
+        # row so the existing grouping and collision handling remain intact.
+        # Python strip() includes Unicode whitespace that SQLite trim() misses.
+        conn.create_function("are_normalized_job", 1, lambda value: str(value or "").strip())
+        query += " WHERE are_normalized_job(job_id) IN ('', ?)"
+        parameters = (report_id,)
+    rows = conn.execute(query, parameters).fetchall()
     runs: list[dict[str, Any]] = []
     for row in rows:
         sqlite_rowid = int(row[0])

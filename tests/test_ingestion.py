@@ -11,7 +11,9 @@ from src.ingestion.api import (
     compute_content_sha256,
     get_import_record,
     list_import_records,
+    new_current_path_resolver,
     register_import,
+    register_pdf_location,
     resolve_current_path,
     validate_watch_path_pair,
 )
@@ -211,6 +213,31 @@ def test_resolve_current_path_ambiguous_when_multiple_records(tmp_path: Path) ->
     save_record(root, duplicate)
     resolution = resolve_current_path(root, record_a.processing_job_id, str(pdf))
     assert resolution.path_status == "ambiguous"
+    assert new_current_path_resolver(root)(record_a.processing_job_id, str(pdf)) == resolution
+
+
+def test_list_resolver_uses_exact_ledger_path_and_rechecks_verified_pdf(tmp_path):
+    source = tmp_path / "source.pdf"
+    source.write_bytes(b"only the original bytes are valid")
+    record = register_import(
+        tmp_path, source, source_kind=SOURCE_MANUAL, enqueue=_enqueue(tmp_path), source_label="manual",
+    ).record
+    relocated = tmp_path / "relocated.pdf"
+    source.rename(relocated)
+    resolve = new_current_path_resolver(tmp_path)
+    case_variant = str(source.with_name("SOURCE.PDF"))
+    assert resolve(record.processing_job_id, case_variant).path_status == "legacy_fallback"
+
+    register_pdf_location(tmp_path, source, record.content_sha256, relocated)
+    resolved = resolve(record.processing_job_id, str(source))
+    assert (resolved.path_status, resolved.current_pdf_path, resolved.ingestion_id) == (
+        "resolved", str(relocated), record.ingestion_id,
+    )
+    relocated.write_bytes(b"tampered")
+    rejected = resolve(record.processing_job_id, str(source))
+    assert (rejected.path_status, rejected.current_pdf_path, rejected.ingestion_id) == (
+        "unavailable", "", record.ingestion_id,
+    )
 
 
 def test_get_import_record_roundtrip(tmp_path: Path) -> None:

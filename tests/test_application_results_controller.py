@@ -23,9 +23,12 @@ def test_assay_names_follow_selected_original_then_job_evidence_and_catalog(tmp_
     ]
     before = copy.deepcopy(rows)
     monkeypatch.setattr(owner, "list_result_runs", lambda *args, **kwargs: {"runs": rows, "limit": 500})
-    monkeypatch.setattr(owner, "get_job_evidence", lambda *args: SimpleNamespace(state_available=True, steps=[
-        {"writes": [{"assay_key": "same", "assay_name": "Gespeicherter Writername"}]},
-        {"assays": [{"assay_key": "same", "assay_name": "Splittername"}]}]))
+    def job_evidence(project_root, job_id, *, include_context):
+        assert (project_root, job_id, include_context) == (tmp_path, "job", False)
+        return SimpleNamespace(state_available=True, steps=[
+            {"writes": [{"assay_key": "same", "assay_name": "Gespeicherter Writername"}]},
+            {"assays": [{"assay_key": "same", "assay_name": "Splittername"}]}])
+    monkeypatch.setattr(owner, "get_job_evidence", job_evidence)
     catalog_kinds = []
     monkeypatch.setattr(owner.RuleSuiteController, "list_inventory", lambda self, kind: catalog_kinds.append(kind) or
         [SimpleNamespace(assay_key="catalog", assay_name="Katalogvollname")])
@@ -239,27 +242,33 @@ def test_results_uses_updated_sqlite_path_without_service_rebuild(tmp_path: Path
     assert len(services.results.list_assays()) == 2
 
 
-def test_list_recent_reports_groups_runs_by_job_and_pdf(tmp_path: Path) -> None:
+@pytest.mark.parametrize("limit, expected_jobs", [(1, ["job2"]), (10, ["job2", "job1"]), (None, ["job2", "job1"])])
+def test_list_recent_reports_reads_one_snapshot_and_scans_ledgers_once(tmp_path, monkeypatch, limit, expected_jobs):
+    from unittest.mock import Mock
+
+    import src.application.results_controller as owner
+    import src.ingestion.service as ingestion
+    import src.resultstore.sqlite_store as resultstore
+
     root = tmp_path / "proj"
     root.mkdir()
     db = root / "runs.sqlite3"
     _create_runs_db(db)
-    services = create_desktop_services(root)
-    services.settings.save(
-        services.settings.load().__class__(
-            output_mode="both",
-            sqlite_path=str(db),
-            watch_input_path=str(root / "input" / "watch"),
-            device_id=None,
-        )
-    )
-    services = create_desktop_services(root)
+    services = _configure_results_services(root, db)
+    grouped = Mock(wraps=resultstore._group_runs_into_reports)
+    queue = Mock(wraps=owner.list_jobs)
+    ledger = Mock(wraps=ingestion.list_records)
+    monkeypatch.setattr(resultstore, "_group_runs_into_reports", grouped)
+    monkeypatch.setattr(owner, "list_jobs", queue)
+    monkeypatch.setattr(ingestion, "list_records", ledger)
 
-    reports = services.results.list_recent_reports(limit=10)
-    assert len(reports) == 2
-    job1_report = next(item for item in reports if item.job_id == "job1")
-    assert job1_report.run_count == 1
-    assert job1_report.assay_count == 1
+    reports = services.results.list_recent_reports(limit=limit)
+
+    assert [item.job_id for item in reports] == expected_jobs
+    assert [(item.run_count, item.assay_count) for item in reports] == [(1, 1)] * len(expected_jobs)
+    grouped.assert_called_once()
+    queue.assert_called_once_with(str(root), create_missing=False)
+    ledger.assert_called_once_with(root)
 
 
 def test_report_id_legacy_fallback_without_job_id(tmp_path: Path) -> None:
@@ -609,7 +618,9 @@ def test_report_status_ledger_failed_without_queue_is_not_done(tmp_path: Path) -
     assert report.display_status == "Verarbeitung fehlgeschlagen"
 
 
-def test_report_status_empty_job_id_legacy_without_queue_or_ledger_is_done(tmp_path: Path) -> None:
+def test_report_status_empty_job_id_legacy_without_queue_or_ledger_is_done(tmp_path: Path, monkeypatch) -> None:
+    import src.application.results_controller as owner
+
     root = tmp_path / "proj"
     root.mkdir()
     db = root / "runs.sqlite3"
@@ -617,6 +628,7 @@ def test_report_status_empty_job_id_legacy_without_queue_or_ledger_is_done(tmp_p
     pdf.write_bytes(b"legacy")
     _create_runs_db_with_pdf(db, str(pdf), job_id="")
     services = _configure_results_services(root, db)
+    monkeypatch.setattr(owner, "list_jobs", lambda *a, **k: pytest.fail("A legacy report does not need the queue"))
     report = services.results.list_recent_reports(limit=1)[0]
     assert report.job_id == ""
     assert report.display_status == "Fertig"
@@ -640,7 +652,7 @@ def test_report_open_uses_archived_current_path(tmp_path: Path, monkeypatch) -> 
     import json
 
     from src.ingestion.api import SOURCE_MANUAL, register_import
-    from src.jobqueue.api import enqueue_pdf_job
+    from src.jobqueue.api import claim_next_job, enqueue_pdf_job
 
     root = tmp_path / "proj"
     root.mkdir()
@@ -661,6 +673,12 @@ def test_report_open_uses_archived_current_path(tmp_path: Path, monkeypatch) -> 
         enqueue=enqueue,
         source_label="manual",
     ).record
+    _create_runs_db_with_pdf(db, str(pdf), job_id=record.processing_job_id)
+    services = _configure_results_services(root, db)
+    before = services.results.list_recent_reports(limit=1)[0]
+    assert before.current_pdf_path == str(pdf)
+    assert before.display_status == "Wartet"
+    assert claim_next_job(str(root), "w-test") is not None
     archived = backup / "archived.pdf"
     archived.write_bytes(b"archived")
     ledger_path = root / "storage" / "ingestion" / f"{record.ingestion_id}.json"
@@ -669,9 +687,9 @@ def test_report_open_uses_archived_current_path(tmp_path: Path, monkeypatch) -> 
     payload["archive_status"] = "ARCHIVED"
     ledger_path.write_text(json.dumps(payload), encoding="utf-8")
     pdf.unlink()
-    _create_runs_db_with_pdf(db, str(pdf), job_id=record.processing_job_id)
-    services = _configure_results_services(root, db)
     report = services.results.list_recent_reports(limit=1)[0]
+    assert report.current_pdf_path == str(archived)
+    assert report.display_status == "Wird verarbeitet"
     assert report.path_available is True
     assert Path(report.current_pdf_path).is_file()
     opened: list[str] = []
@@ -717,6 +735,8 @@ def test_report_ambiguous_path_blocks_open(tmp_path: Path) -> None:
     _create_runs_db_with_pdf(db, str(pdf), job_id=first.processing_job_id)
     services = _configure_results_services(root, db)
     report = services.results.list_recent_reports(limit=1)[0]
+    assert report.path_status == "ambiguous"
+    assert report.ingestion_id == ""
     detail = services.results.get_report_detail(report.report_id)
     assert detail is not None
     assert detail.path_status == "ambiguous"
@@ -1141,7 +1161,11 @@ def test_exact_case_exposes_nonterminal_source_without_enabling_activation(tmp_p
     assert (db.read_bytes(), db.stat().st_mtime_ns) == before
 
 
-def test_open_validation_cases_scan_beyond_first_500_runs(tmp_path: Path) -> None:
+def test_open_validation_cases_scan_beyond_first_500_runs(tmp_path: Path, monkeypatch) -> None:
+    from unittest.mock import Mock
+
+    import src.application.results_controller as owner
+
     root = tmp_path / "proj"
     root.mkdir()
     db = root / "runs.sqlite3"
@@ -1171,10 +1195,71 @@ def test_open_validation_cases_scan_beyond_first_500_runs(tmp_path: Path) -> Non
         )
         conn.commit()
     services = _configure_results_services(root, db)
+    scan = Mock(wraps=owner.list_result_runs)
+    validations = Mock(wraps=owner.list_run_validations_readonly)
+    monkeypatch.setattr(owner, "list_result_runs", scan)
+    monkeypatch.setattr(owner, "list_run_validations_readonly", validations)
 
     open_cases = services.results.list_open_validation_cases()
     assert [item.run_id for item in open_cases] == [1]
+    assert scan.call_count == 1
+    assert scan.call_args.kwargs == {"limit": None}
+    assert [call.args[1] for call in validations.call_args_list] == [list(range(501, 1, -1)), [1]]
     assert [item.run_id for item in services.results.list_open_validation_cases(limit=1)] == [1]
+
+    services.results.validate_report_run(open_cases[0].report_id, 1, "AB")
+    corrupt = root / "storage" / "ingestion" / "corrupt.json"
+    corrupt.parent.mkdir(parents=True, exist_ok=True)
+    corrupt.write_text("{", encoding="utf-8")
+    assert services.results.list_open_validation_cases() == []
+
+
+def test_open_validation_paths_scan_once_and_preserve_order_and_queue_precedence(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    import src.application.results_controller as owner
+    import src.ingestion.service as ingestion
+
+    db = tmp_path / "runs.sqlite3"
+    _insert_same_job_runs(db, count=4)
+    with sqlite3.connect(db) as conn:
+        conn.executemany("UPDATE runs SET job_id=?, pdf_path=? WHERE id=?", [
+            (f"job-{i}", str(tmp_path / f"source-{i}.pdf"), i) for i in range(1, 5)
+        ])
+    services = _configure_results_services(tmp_path, db)
+    job = lambda n, status: SimpleNamespace(job_id=f"job-{n}", status=status)
+    queue = Mock(return_value=[job(2, "DONE"), job(2, "FAILED"), job(3, "FAILED"), job(3, "DONE")])
+    ledger = Mock(wraps=ingestion.list_records)
+    monkeypatch.setattr(owner, "list_jobs", queue)
+    monkeypatch.setattr(ingestion, "list_records", ledger)
+
+    result = services.results.list_open_validation_cases()
+    assert [(item.run_id, item.current_pdf_path) for item in result] == [
+        (i, str(tmp_path / f"source-{i}.pdf")) for i in (4, 1)
+    ]
+    queue.assert_called_once_with(str(tmp_path), create_missing=False)
+    ledger.assert_called_once_with(tmp_path)
+
+    queue.return_value = [job(2, "DONE"), job(3, "DONE"), job(4, "PENDING")]
+    assert [item.run_id for item in services.results.list_open_validation_cases(limit=2)] == [3, 2]
+    assert queue.call_count == ledger.call_count == 2
+
+
+def test_report_lists_propagate_an_unreadable_import_ledger(tmp_path):
+    from src.ingestion.store import IngestionStoreError
+
+    db = tmp_path / "runs.sqlite3"
+    _insert_same_job_runs(db, count=1)
+    controller = _configure_results_services(tmp_path, db).results
+    ledger = tmp_path / "storage" / "ingestion" / "corrupt.json"
+    ledger.parent.mkdir(parents=True, exist_ok=True)
+    ledger.write_text("{", encoding="utf-8")
+
+    with pytest.raises(IngestionStoreError, match="corrupt_record"):
+        controller.list_recent_reports()
+    with pytest.raises(IngestionStoreError, match="corrupt_record"):
+        controller.list_open_validation_cases()
 
 
 def test_open_validation_cases_exclude_payload_rework_and_include_ambiguous(tmp_path: Path) -> None:

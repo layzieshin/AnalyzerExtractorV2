@@ -1,4 +1,4 @@
-# WebView2 · Windows-Paket 2.5.0
+# WebView2 · Windows-Paket 2.5.1
 
 Das Windows-Release umfasst alle acht Bereiche einschließlich Statistik, Diagnose und Monatsarchiv.
 Der Quellstart und der klassische Build bleiben standardmäßig bei Tk. Ein mit
