@@ -55,6 +55,10 @@ def _blocker(case):
     return case.activation_blocked_reason
 
 
+class _PreviewScope:
+    """Unserialized lifetime of one open review, independent of its ticket."""
+
+
 class Review:
     def __init__(self, results, initials):
         self.results = results
@@ -62,6 +66,7 @@ class Review:
         self.entries = {}
         self.ticket = ""
         self.case = None
+        self._preview_scope = None
 
     def _fresh(self, case):
         current = self.results.get_validation_case(case.report_id, case.run_id, store_path=case.store_path)
@@ -72,6 +77,7 @@ class Review:
         return current
 
     def _open(self, key):
+        self._preview_scope = None
         self.ticket = ""
         if not isinstance(key, str) or key not in self.entries:
             raise RequestError("Bitte die Arbeitsliste aktualisieren.")
@@ -83,10 +89,12 @@ class Review:
         evidence = {}
         try:
             if not case.revision_error:
-                rendered = self.results.render_validation_page(case, 0, evidence=True)
+                self._preview_scope = _PreviewScope()
+                rendered = self.results.render_validation_page(case, 0, evidence=True, _preview_scope=self._preview_scope)
                 page = _png(rendered)
                 evidence = rendered.review or {}
         except PdfPreviewError:
+            self._preview_scope = None
             self.blocked = "Original-PDF nicht nachweisbar oder nicht lesbar. Bitte Quelle prüfen und aktualisieren."
         if case.comparison:
             rows = {f.field_key: {"key": f.field_key, "value": f.old_value, "next": f.new_value,
@@ -104,7 +112,15 @@ class Review:
                 "incomplete": bool(self.incomplete)}
 
     def handle(self, action, args):
+        try:
+            return self._handle(action, args)
+        except Exception:
+            self._preview_scope = None
+            raise
+
+    def _handle(self, action, args):
         if action == "queue":
+            self._preview_scope = None
             self.ticket = ""
             self.entries = {}
             if not self.results.get_store_status().available:
@@ -120,10 +136,11 @@ class Review:
             index = args.get("page")
             if type(index) is not int:
                 raise RequestError("Ungültige Seite.")
-            return _png(self.results.render_validation_page(case, index))
+            return _png(self.results.render_validation_page(case, index, _preview_scope=self._preview_scope))
         if self.blocked or _blocker(case):
             raise RequestError("Fall ist gesperrt. Bitte aktualisieren.")
         if action in ("analyze", "keep_old", "accept_new"):
+            self._preview_scope = None
             if action == "analyze":
                 item = self.results.reanalyze_selected_cases([case], self.initials, request_id=_id()).items[0]
                 if item.revision_id is None:
@@ -158,6 +175,7 @@ class Review:
                     self.ticket = ""
                     raise RequestError("Original-PDF nicht nachweisbar. Bitte Quelle prüfen und aktualisieren.") from exc
                 del self.entries[self.key]
+                self._preview_scope = None
                 self.ticket = ""
                 return {"saved": True}
             self.progress.append(end)

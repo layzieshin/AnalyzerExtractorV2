@@ -4,10 +4,12 @@ import json
 import hashlib
 import re
 import tempfile
+from collections import OrderedDict
 from dataclasses import asdict, replace
 from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 from typing import Any
+from weakref import WeakKeyDictionary
 
 from src.dbwriter.api import (
     discard_duplicate_candidate as dbwriter_discard_duplicate_candidate,
@@ -16,7 +18,10 @@ from src.dbwriter.api import (
     ResultRevisionError,
     select_result_revision,
 )
-from src.ingestion.api import get_import_record, hash_stable_pdf, list_import_records, resolve_current_path
+from src.ingestion.api import (
+    PathResolution, get_import_record, hash_stable_pdf, list_import_records, new_current_path_resolver,
+    resolve_current_path,
+)
 from src.jobcontroller.api import get_job_evidence, reanalyze_run
 from src.jobqueue.api import list_jobs
 from src.qualitycontrol.api import (
@@ -108,7 +113,7 @@ def _named_rows(rows: list[dict[str, Any]], project_root: Path) -> list[dict[str
         job_id = str(row.get("job_id") or (row.get("meta") or {}).get("job_id") or "")
         if not name and job_id:
             if job_id not in jobs:
-                jobs[job_id] = get_job_evidence(project_root, job_id)
+                jobs[job_id] = get_job_evidence(project_root, job_id, include_context=False)
             evidence = jobs[job_id]
             steps = evidence.steps if evidence is not None and evidence.state_available else ()
             for field in ("writes", "assays"):
@@ -139,10 +144,39 @@ def _named_rows(rows: list[dict[str, Any]], project_root: Path) -> list[dict[str
 
 
 SettingsProvider = Callable[[], DesktopSettings]
+_REVIEW_CACHE_BYTES = 36_000_000
 
 
 def _empty_validation_index() -> _ValidationIndex:
     return _ValidationIndex({}, {}, frozenset())
+
+
+def _new_list_path_context(project_root: Path):
+    """Request-local import resolver and ordered queue snapshot."""
+    resolve_path = new_current_path_resolver(project_root)
+    queue_statuses: tuple[dict[str, str], dict[str, str]] | None = None
+
+    def read_queue_statuses() -> tuple[dict[str, str], dict[str, str]]:
+        nonlocal queue_statuses
+        if queue_statuses is None:
+            first, last = {}, {}
+            for job in list_jobs(str(project_root), create_missing=False):
+                first.setdefault(job.job_id, str(job.status or ""))
+                last[str(job.job_id)] = str(job.status)
+            queue_statuses = first, last
+        return queue_statuses
+
+    def display_queue_status(job_id: str) -> str:
+        first, _last = read_queue_statuses()
+        return first.get(job_id, "")
+
+    def read_context(job_id: str, pdf_path: str) -> tuple[str, str, str, bool, str, str]:
+        return _report_path_context(
+            project_root, job_id=job_id, pdf_path=pdf_path,
+            resolve_path=resolve_path, display_queue_status=display_queue_status,
+        )
+
+    return read_context, read_queue_statuses
 
 
 class ResultsController:
@@ -156,6 +190,7 @@ class ResultsController:
         self._project_root = Path(project_root).resolve()
         self._settings_provider = settings_provider
         self._path_opener = path_opener
+        self._review_pages: WeakKeyDictionary[object, OrderedDict[tuple, ReportPdfPage]] = WeakKeyDictionary()
 
     @property
     def project_root(self) -> Path:
@@ -437,23 +472,22 @@ class ResultsController:
 
     def list_recent_reports(self, *, limit: int | None = 50, store_path: str | None = None) -> list[ReportSummaryItem]:
         spec = self._capture_store(store_path)
-        raw = (list_report_summaries(spec, limit=None, include_runs=True)
-               if limit is None else list_report_summaries(spec, limit=limit))
+        raw = list_report_summaries(spec, limit=limit, include_runs=True)
         prepared: list[tuple[dict[str, Any], list[dict[str, Any]]]] = []
         all_run_ids: list[int] = []
         for row in raw.get("reports") or []:
-            report_id = str(row.get("report_id") or "")
-            detail_raw = row if "runs" in row else (get_report_runs(spec, report_id) if report_id else None)
-            runs = _named_rows(list(detail_raw.get("runs") or []), self._project_root) if detail_raw else []
+            runs = _named_rows(list(row.get("runs") or []), self._project_root)
             prepared.append((row, runs))
             all_run_ids.extend(_run_ids(runs))
         index = self._load_validation_index(all_run_ids, store_spec=spec) if prepared else _empty_validation_index()
+        read_context, _read_queue_statuses = _new_list_path_context(self._project_root)
         return [
             _to_report_summary(
                 row,
                 project_root=self._project_root,
                 runs=runs,
                 validation_index=index,
+                path_context=read_context(str(row.get("job_id") or ""), str(row.get("pdf_path") or "")),
             )
             for row, runs in prepared
         ]
@@ -673,7 +707,7 @@ class ResultsController:
             if _processing_needs_review(display_status) or display_status in {"Wartet", "Wird verarbeitet"}:
                 blocked = f"Verarbeitung: {display_status}. Bitte zuerst die Verarbeitung klären."
             if job_id:
-                evidence = get_job_evidence(self._project_root, job_id)
+                evidence = get_job_evidence(self._project_root, job_id, include_context=False)
                 if evidence is not None and evidence.state_available and evidence.status != "DONE":
                     blocked = f"Verarbeitung nicht abgeschlossen ({evidence.status}). Bitte zuerst die Verarbeitung klären."
         return ValidationQueueItem(
@@ -700,15 +734,16 @@ class ResultsController:
             return []
         spec = self._capture_store(store_path)
         path_contexts: dict[tuple[str, str], tuple[str, str, str, bool, str, str]] = {}
-        queue_status_by_job = {str(job.job_id): str(job.status) for job in list_jobs(str(self._project_root), create_missing=False)}
+        read_context, read_queue_statuses = _new_list_path_context(self._project_root)
+        _first, queue_status_by_job = read_queue_statuses()
         terminal_by_job: dict[str, bool] = {}
         open_items: list[ValidationQueueItem] = []
         page_size = 500
-        offset = 0
-        while True:
-            raw = list_result_runs(spec, limit=page_size, offset=offset)
-            runs = _named_rows(list(raw.get("runs") or []), self._project_root)
-            index = self._load_validation_index(_run_ids(runs), store_spec=spec) if runs else _empty_validation_index()
+        raw = list_result_runs(spec, limit=None)
+        all_runs = raw.get("runs") or []
+        for offset in range(0, len(all_runs), page_size):
+            runs = _named_rows(all_runs[offset:offset + page_size], self._project_root)
+            index = self._load_validation_index(_run_ids(runs), store_spec=spec)
             for row in runs:
                 run_id = row.get("id")
                 if run_id is None or row.get("payload_parse_error"):
@@ -727,7 +762,7 @@ class ResultsController:
                         continue
                     terminal = terminal_by_job.get(job_id)
                     if terminal is None:
-                        evidence = get_job_evidence(self._project_root, job_id)
+                        evidence = get_job_evidence(self._project_root, job_id, include_context=False)
                         terminal = not (
                             evidence is not None
                             and evidence.state_available
@@ -740,19 +775,12 @@ class ResultsController:
                 context_key = (job_id, pdf_path)
                 path_context = path_contexts.get(context_key)
                 if path_context is None:
-                    path_context = _report_path_context(
-                        self._project_root,
-                        job_id=job_id,
-                        pdf_path=pdf_path,
-                    )
+                    path_context = read_context(job_id, pdf_path)
                     path_contexts[context_key] = path_context
                 current_pdf_path, _ingestion_id, _path_status, _available, display_status, _archive = path_context
                 if _processing_needs_review(display_status):
                     continue
                 open_items.append(self._validation_case(row, index, spec, current_pdf_path=current_pdf_path))
-            offset += len(runs)
-            if not raw.get("truncated") or not runs:
-                break
         return open_items if requested_limit is None else open_items[:requested_limit]
 
     def validate_report_run(
@@ -883,7 +911,17 @@ class ResultsController:
     def render_report_pdf_page(self, report_id: str, *, page_index: int = 0, zoom: float = 1.0, store_path: str | None = None) -> ReportPdfPage:
         return self._render_report(report_id, page_index, zoom, store_path)
 
-    def render_validation_page(self, case: ValidationQueueItem, page_index: int, *, evidence: bool = False) -> ReportPdfPage:
+    def render_validation_page(
+        self, case: ValidationQueueItem, page_index: int, *, evidence: bool = False, _preview_scope=None,
+    ) -> ReportPdfPage:
+        try:
+            return self._render_validation_page(case, page_index, evidence, _preview_scope)
+        except Exception:
+            if _preview_scope is not None:
+                self._review_pages.pop(_preview_scope, None)
+            raise
+
+    def _render_validation_page(self, case, page_index, evidence, preview_scope):
         spec = self._capture_store(case.store_path)
         row = self._require_run_in_report(case.report_id, case.run_id, store_spec=spec)
         if (row["selection_token"] != case.selection_token or row.get("revision_error")
@@ -894,10 +932,22 @@ class ResultsController:
                          if rev["revision_id"] == case.revision_id), row["source_provenance"])
         proof = {"snapshot": selected, "payload": row["payload"], "assay_key": row["assay_key"],
                  "block_hash": row.get("assay_block_hash"), "pdf_sha256": row.get("pdf_sha256")}
+        preview = {}
+        if preview_scope is not None:
+            preview = {
+                "preview_pages": self._review_pages.setdefault(preview_scope, OrderedDict()),
+                "preview_identity": (spec["path"], case.run_id, case.revision_id, case.selection_token,
+                                     case.comparison.revision_id if case.comparison else None,
+                                     case.activation_blocked_reason, case.validation_ambiguous,
+                                     row.get("pdf_path"), case.current_pdf_path),
+                "refresh_preview": evidence,
+            }
         return self._render_report(case.report_id, page_index, 2.0, case.store_path,
-                                   expected_hash=proof["pdf_sha256"] or "", proof=proof if evidence else None)
+                                   expected_hash=proof["pdf_sha256"] or "", proof=proof if evidence else None,
+                                   **preview)
 
-    def _render_report(self, report_id, page_index, zoom, store_path, *, expected_hash=None, proof=None):
+    def _render_report(self, report_id, page_index, zoom, store_path, *, expected_hash=None, proof=None,
+                       preview_pages=None, preview_identity=None, refresh_preview=False):
         """Resolve a report through ingestion, then render it in an isolated process."""
         detail = self.get_report_detail(report_id, store_path=store_path)
         if detail is None:
@@ -910,17 +960,40 @@ class ResultsController:
             raise PdfPreviewError("Der Originalnachweis für diese Messung fehlt.")
         if len(detail.pdf_sha256 or "") == 64:
             from src.ingestion.api import verified_pdf_source
-            from .pdf_preview import MAX_PDF_BYTES
+            from .pdf_preview import MAX_PAGES, MAX_PDF_BYTES
+            if preview_pages is not None and (type(page_index) is not int or not 0 <= page_index < MAX_PAGES):
+                raise PdfPreviewError("Die angeforderte PDF-Seite ist ungueltig.")
+            key = None
             try:
-                with verified_pdf_source(self._project_root, detail.pdf_path, detail.pdf_sha256, job_id=detail.job_id) as (_current, stream):
+                with verified_pdf_source(self._project_root, detail.pdf_path, detail.pdf_sha256, job_id=detail.job_id) as (current, stream):
                     payload = stream.read(MAX_PDF_BYTES + 1)
-                if len(payload) > MAX_PDF_BYTES:
-                    raise ValueError("PDF überschreitet 128 MB.")
+                    if len(payload) > MAX_PDF_BYTES:
+                        raise ValueError("PDF überschreitet 128 MB.")
+                    if preview_pages is not None:
+                        identity = (preview_identity, detail.report_id, detail.job_id, detail.pdf_path,
+                                    detail.current_pdf_path, current, detail.pdf_sha256, detail.path_status,
+                                    detail.display_status, detail.archive_status, detail.validation_status,
+                                    detail.report_status, zoom)
+                        if preview_pages and next(iter(preview_pages))[0] != identity:
+                            preview_pages.clear()
+                        key = (identity, page_index)
+                        if not refresh_preview and key in preview_pages:
+                            preview_pages.move_to_end(key)
+                            return preview_pages[key]
                 with tempfile.TemporaryDirectory(prefix="arev2-report-snapshot-") as temporary:
                     snapshot = Path(temporary) / "source.pdf"
                     snapshot.write_bytes(payload)
-                    return render_pdf_page(detail.report_id, str(snapshot), page_index=page_index, zoom=zoom,
+                    page = render_pdf_page(detail.report_id, str(snapshot), page_index=page_index, zoom=zoom,
                                            **({"proof": proof} if proof else {}))
+                if key is not None:
+                    preview_pages.pop(key, None)
+                    page_size = len(page.image_data)
+                    if page_size <= _REVIEW_CACHE_BYTES:
+                        while (len(preview_pages) >= 2 or
+                               page_size + sum(len(p.image_data) for p in preview_pages.values()) > _REVIEW_CACHE_BYTES):
+                            preview_pages.popitem(last=False)
+                        preview_pages[key] = replace(page, review=None)
+                return page
             except (OSError, RuntimeError, ValueError) as exc:
                 raise PdfPreviewError("PDF fehlt oder entspricht nicht dem gespeicherten Original-SHA.") from exc
         path = str(detail.current_pdf_path or detail.pdf_path or "").strip()
@@ -1201,14 +1274,19 @@ def _report_path_context(
     *,
     job_id: str,
     pdf_path: str,
+    resolve_path: Callable[[str, str], PathResolution] | None = None,
+    display_queue_status: Callable[[str], str] | None = None,
 ) -> tuple[str, str, str, bool, str, str]:
-    path_info = resolve_current_path(project_root, job_id, pdf_path)
+    path_info = resolve_path(job_id, pdf_path) if resolve_path is not None else resolve_current_path(project_root, job_id, pdf_path)
     queue_status = ""
     if job_id:
-        for job in list_jobs(str(project_root), create_missing=False):
-            if job.job_id == job_id:
-                queue_status = str(job.status or "")
-                break
+        if display_queue_status is not None:
+            queue_status = display_queue_status(job_id)
+        else:
+            for job in list_jobs(str(project_root), create_missing=False):
+                if job.job_id == job_id:
+                    queue_status = str(job.status or "")
+                    break
 
     ledger_processing = ""
     archive_status = ""
@@ -1248,11 +1326,12 @@ def _to_report_summary(
     project_root: Path,
     runs: list[dict[str, Any]] | None = None,
     validation_index: _ValidationIndex | None = None,
+    path_context: tuple[str, str, str, bool, str, str] | None = None,
 ) -> ReportSummaryItem:
     job_id = str(row.get("job_id") or "")
     pdf_path = str(row.get("pdf_path") or "")
     report_id = str(row.get("report_id") or compute_report_id(job_id, pdf_path=pdf_path))
-    current_pdf_path, ingestion_id, path_status, path_available, display_status, archive_status = _report_path_context(
+    current_pdf_path, ingestion_id, path_status, path_available, display_status, archive_status = path_context or _report_path_context(
         project_root,
         job_id=job_id,
         pdf_path=pdf_path,

@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import os
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -516,6 +516,39 @@ def resolve_current_path(
 ) -> PathResolution:
     source_path = str(Path(original_pdf_path).resolve(strict=False))
     matches = find_by_job_and_original_path(project_root, job_id, source_path)
+    return _resolve_path_matches(project_root, job_id, source_path, matches)
+
+
+def new_current_path_resolver(
+    project_root: str | Path,
+) -> Callable[[str, str], PathResolution]:
+    """Create one lazy ledger reader for a single list request."""
+    records_by_job: dict[str, list[ImportRecord]] | None = None
+    records_by_path: dict[str, dict[str, list[ImportRecord]]] = {}
+
+    def resolve(job_id: str, original_pdf_path: str) -> PathResolution:
+        nonlocal records_by_job
+        source_path = str(Path(original_pdf_path).resolve(strict=False))
+        if records_by_job is None:
+            records = list_records(project_root)
+            records_by_job = {}
+            for record in records:
+                records_by_job.setdefault(record.processing_job_id, []).append(record)
+        if job_id not in records_by_path:
+            paths: dict[str, list[ImportRecord]] = {}
+            for record in records_by_job.get(job_id, ()):
+                normalized = str(Path(record.original_path).resolve(strict=False))
+                paths.setdefault(normalized, []).append(record)
+            records_by_path[job_id] = paths
+        matches = records_by_path[job_id].get(source_path, ())
+        return _resolve_path_matches(project_root, job_id, source_path, matches)
+
+    return resolve
+
+
+def _resolve_path_matches(
+    project_root: str | Path, job_id: str, source_path: str, matches: Sequence[ImportRecord],
+) -> PathResolution:
     if len(matches) == 1:
         record = matches[0]
         from .locations import resolve_recorded_location

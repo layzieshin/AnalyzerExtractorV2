@@ -50,7 +50,17 @@ class Session:
         if self.workspace and (action in self.workspace.actions or action in self.workspace.tools):
             if action not in {"watch", "overview"}:
                 self.review = None
-            return self.workspace.handle(action, args, selection)
+            if self.review and action == "overview":
+                self.review._preview_scope = None
+            try:
+                result = self.workspace.handle(action, args, selection)
+            except Exception:
+                if self.review:
+                    self.review._preview_scope = None
+                raise
+            if self.review and action == "watch" and any(item["status"] != "skipped" for item in result):
+                self.review._preview_scope = None
+            return result
         if self.review is None:
             self.review = Review(self.results, self.initials)
         if action == "queue" and args.get("target") and self.workspace:
