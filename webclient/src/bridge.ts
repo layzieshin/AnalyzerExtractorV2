@@ -4,6 +4,9 @@ interface Channel {
   postMessage(data:unknown):void
 }
 const channel = (window as unknown as {chrome?:{webview?:Channel}}).chrome?.webview
+export function resetBuilderWindow(){
+  channel?.postMessage({action:'builderWindowReset'})
+}
 let id = 0
 const waiting = new Map<number, {resolve:(value:any)=>void,reject:(err:Error)=>void}>()
 channel?.addEventListener('message', ({data})=>{

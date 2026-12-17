@@ -50,6 +50,9 @@ def main(on_loaded=None, *, probe=False):
     def start():
         Application.EnableVisualStyles()
         form = Form()
+        if getattr(sys, "frozen", False):
+            from System.Drawing import Icon
+            form.Icon = Icon.ExtractAssociatedIcon(sys.executable)
         form.Text = "Analyzer  ·  Arbeitsbereich"
         form.MinimumSize = Size(760, 500)
         form.WindowState = FormWindowState.Maximized
@@ -72,6 +75,22 @@ def main(on_loaded=None, *, probe=False):
             errors.append(RuntimeError("WebView2: Startanfrage ausgeblieben."))
             form.Close()
 
+        def configure(core, permitted):
+            core.SetVirtualHostNameToFolderMapping("are.local", str(assets), CoreWebView2HostResourceAccessKind.Deny)
+            settings = core.Settings
+            settings.AreDevToolsEnabled = settings.AreDefaultContextMenusEnabled = False
+            settings.AreHostObjectsAllowed = settings.IsStatusBarEnabled = False
+            settings.AreBrowserAcceleratorKeysEnabled = False
+            core.NavigationStarting += lambda s, e: setattr(e, "Cancel", e.Uri != permitted or s.Source == permitted)
+            core.PermissionRequested += lambda s, e: setattr(e, "State", CoreWebView2PermissionState.Deny)
+            core.DownloadStarting += lambda s, e: setattr(e, "Cancel", True)
+
+        if __package__:
+            from .builder_window import BuilderWindow
+        else:
+            from builder_window import BuilderWindow
+        popup = BuilderWindow(form, ENTRY + "?builder", configure)
+
         def receive(sender, event):
             if event.Source == ENTRY:
                 message = event.WebMessageAsJson
@@ -85,6 +104,9 @@ def main(on_loaded=None, *, probe=False):
                 # Only a native choice may introduce new paths into this channel.
                 data.pop("selection", None)
                 action = data.get("action")
+                if action == "builderWindowReset":
+                    popup.reset()
+                    return
                 if action == "startup":
                     deadline.Stop()
                 if probe:
@@ -128,15 +150,8 @@ def main(on_loaded=None, *, probe=False):
                 if not args.IsSuccess:
                     raise RuntimeError(str(args.InitializationException))
                 core = web.CoreWebView2
-                core.SetVirtualHostNameToFolderMapping("are.local", str(assets), CoreWebView2HostResourceAccessKind.Deny)
-                settings = core.Settings
-                settings.AreDevToolsEnabled = settings.AreDefaultContextMenusEnabled = False
-                settings.AreHostObjectsAllowed = settings.IsStatusBarEnabled = False
-                settings.AreBrowserAcceleratorKeysEnabled = False
-                core.NavigationStarting += lambda s, e: setattr(e, "Cancel", e.Uri != ENTRY or s.Source == ENTRY)
-                core.NewWindowRequested += lambda s, e: setattr(e, "Handled", True)
-                core.PermissionRequested += lambda s, e: setattr(e, "State", CoreWebView2PermissionState.Deny)
-                core.DownloadStarting += lambda s, e: setattr(e, "Cancel", True)
+                configure(core, ENTRY)
+                core.NewWindowRequested += popup.requested
                 core.WebMessageReceived += receive
                 if on_loaded:
                     core.NavigationCompleted += lambda s, e: on_loaded(form, web, e)

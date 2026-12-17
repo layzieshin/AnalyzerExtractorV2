@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import {computed,ref,watch,onMounted} from 'vue'
 import type {Request} from './bridge'
+import type {Inputs} from './builderSession'
 import RuleDialog from './RuleDialog.vue'
-const props=defineProps<{request:Request;ticket:string;selection:any;field:string;existing:any}>()
-const emit=defineEmits<{close:[];apply:[string,any]}>()
+const props=defineProps<{request:Request;ticket:string;selection:any;field:string;existing:any;initial?:Inputs;stale:boolean}>()
+const emit=defineEmits<{close:[];cancel:[];pause:[Inputs];apply:[string,any,Inputs]}>()
 const types={auto:'Automatisch',text:'Text',token:'Einzelwort',decimal:'Zahl',range:'Bereich',value_with_unit:'Wert mit Einheit',asy_filename:'Dateiname (.asy)',validation_status:'Validierungsstatus'}
 const messages:Record<string,string>={no_context:'Kein Kontext gesetzt',search_anchor_missing:'Suchanker fehlt',
   value_length_range_invalid:'Länge prüfen',line_index_used_as_search_from_only:'Zeile nur als Suchbeginn',
@@ -12,14 +13,26 @@ const defaults={search_anchor_mode:'none',search_anchor:'',search_anchor_is_rege
  line_contains:'',line_contains_is_regex:false,line_startswith:'',line_startswith_is_regex:false,
  left_marker:'',left_marker_occurrence:'',left_marker_is_regex:false,right_marker:'',right_marker_occurrence:'',
  right_marker_is_regex:false,value_type:'auto',match_index:'',value_min_len:'',value_max_len:'',expected_value:''}
-const spec=ref<any>({...defaults,...props.selection?.builder.spec})
-const use=ref(false),result=ref<any>(),error=ref(''),waiting=ref(false)
+const suggested=()=>({...defaults,...props.selection?.builder.spec})
+const spec=ref<any>(props.initial ? {...props.initial.spec} : suggested())
+const use=ref(props.initial?.useSearch??false),result=ref<any>(),error=ref(''),waiting=ref(false)
+const available=ref(!!props.selection&&!!props.initial)
+const input=():Inputs=>({spec:{...spec.value},useSearch:use.value})
+function useSelection(){
+  spec.value=suggested()
+  use.value=false
+  available.value=false
+  preview()
+}
 const test=computed(()=>result.value?.test)
 const matches=computed(()=>test.value?.matched&&(!spec.value.expected_value.trim()||test.value.value===spec.value.expected_value.trim()))
 const warnings=computed(()=>result.value?.warnings.map((v:string)=>messages[v]||v).join(' · '))
 const anchor=computed(()=>result.value?.proposed_search_from)
 let generation=0
-watch([spec,use],()=>{generation++;result.value=null;error.value=''}, {deep:true,flush:'sync'})
+watch([spec,use],()=>{
+  generation++;result.value=null;error.value=''
+  emit('pause',input())
+}, {deep:true,flush:'sync'})
 async function preview(){
   const id=++generation
   waiting.value=true
@@ -29,10 +42,13 @@ async function preview(){
   }catch(e){if(id===generation)error.value=(e as Error).message}
   finally{waiting.value=false}
 }
-onMounted(()=>{if(props.selection)preview()})
+onMounted(()=>{
+  if(!props.initial && props.selection)emit('pause',input())
+  if(props.initial||props.selection)preview()
+})
 </script>
 <template>
-  <RuleDialog class="builder" :title="'Regex-Baukasten · '+(field||'Neues Feld')" @close="$emit('close')">
+  <RuleDialog native-title class="builder" :title="'Regex-Baukasten · '+(field||'Neues Feld')" @close="$emit('close')">
     <section>
       <h3>01 &nbsp; Suchbeginn</h3>
       <div class="buildRow anchorRow">
@@ -74,16 +90,17 @@ onMounted(()=>{if(props.selection)preview()})
     </section>
     <div class="buildOutput">
       <input aria-label="Erzeugter Regex" readonly :value="result?.regex" placeholder="Vorschau nach „Regex testen“">
-      <div class="clip" :title="warnings">{{result?'Fanggruppe: '+result.capture:''}} {{anchor?'· Suchvorschlag: '+JSON.stringify(anchor):''}} {{warnings}}</div>
+      <div class="clip" :title="warnings"><b v-if="stale" class="bad">Regex im Feld abweichend · </b>{{result?'Fanggruppe: '+result.capture:''}} {{anchor?'· Suchvorschlag: '+JSON.stringify(anchor):''}} {{warnings}}</div>
       <strong class="clip" :class="{bad:error||test&&!matches}" :title="test?.context_snippet">
         {{error||(waiting?'Wird geprüft …':!result?'Nach Änderungen erneut testen':!test?'Keine Test-PDF':test.error||
          (test.matched?(matches?'Treffer: ':'Abweichung: ')+test.value:'Kein Treffer'))}}
       </strong>
     </div>
     <template #end>
-      <button @click="$emit('close')">Abbrechen</button>
+      <button @click="$emit('cancel')">Abbrechen</button>
+      <button v-if="available" :disabled="waiting" @click="useSelection">Auswahl verwenden</button>
       <button @click="preview" :disabled="waiting">Regex testen</button>
-      <button class="primary" :disabled="!result||waiting||!!test?.error" @click="$emit('apply',result.regex,use?anchor:null)">Ins Feld übernehmen</button>
+      <button class="primary" :disabled="!result||waiting||!!test?.error" @click="$emit('apply',result.regex,use?anchor:null,input())">Ins Feld übernehmen</button>
     </template>
   </RuleDialog>
 </template>

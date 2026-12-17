@@ -9,6 +9,10 @@ AnalyzerResultExtractorV2 bleibt eine eigenstaendige Windows-Anwendung fuer PDF-
 Der Import, die strikte Regelprüfung und die Archivprüfung verwenden dieselben
 Assayabschnitte. Der Berichtstitel einschließlich einer daneben gedruckten
 Validierungsmeldung gehört zum Abschnitt, ebenso die Kopfzeilen vor `Test:`.
+Auch ein zweizeiliger Titel zählt, wenn beide Teile zusammen exakt den Namen
+der `.asy`-Datei ergeben und direkt vor den vollständigen Zeilen für Platte/Zeit
+und Anwender/Datum stehen. Der Status darf neben einem der beiden Teile stehen.
+Der Abgleich verändert weder Text noch Offsets und reicht nicht über Seitengrenzen.
 Ein vollständiger, identischer Messkopf am Anfang einer späteren PDF-Seite
 setzt den unmittelbar vorherigen Assay fort. Ohne Seitenbeleg, bei abweichenden
 Messdaten oder nach einem anderen Assay werden doppelte Kennungen nicht vereinigt.

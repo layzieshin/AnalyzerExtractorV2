@@ -1,6 +1,6 @@
 # PDF Ergebnis-Extractor (Projekt)
 
-- Projektversion: **2.5.1** · [WebView2 für Windows](docs/WEBVIEW_PILOT.md)
+- Projektversion: **2.6.1** · [Windows-Setup und portable Alternative](docs/WEBVIEW_PILOT.md)
 
 Update von 2.4.1: Alle Instanzen schließen und den bisherigen Programm- und Datenbestand sichern.
 Das ZIP separat entpacken. Im Programmordner nur `AnalyzerResultExtractorV2.exe`, den gesamten
@@ -17,6 +17,8 @@ Neustart erscheint die Kürzeleingabe. Die Version steht in `build-info.json`.
 - Tests liegen unter `/tests` (pytest)
 
 ## Start
+
+Für Windows 11 x64 das Setup verwenden. Beim Umstieg den bisherigen Analyzer-Ordner mit `rules` als Datenordner auswählen. Details: [Installation und Updates](docs/WEBVIEW_PILOT.md).
 
 Das [lokale WebView2-Paket mit Prüfplatz, RuleSuite, Statistik, Archiv und zuschaltbarer Autovalidierung](docs/WEBVIEW_PILOT.md) wird mit `--webview` gebaut. ZIP vollständig entpacken; der klassische Start bleibt verfügbar.
 Das Windows-Release startet die WebView2-Oberfläche. Der Quellstart verwendet ohne `ARE_WEBVIEW=1` weiterhin Tk.

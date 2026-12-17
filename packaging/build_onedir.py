@@ -95,7 +95,7 @@ def _webview_inputs() -> set[Path]:
     dist = root / "dist"
     paths = {root / name for name in ("package.json", "pnpm-lock.yaml", "tsconfig.json", "index.html",
                                        "vite.config.ts", "requirements-host.txt")}
-    paths.update(p for p in (root / "src").rglob("*") if p.suffix in {".vue", ".ts", ".css"})
+    paths.update(p for p in (root / "src").rglob("*") if p.suffix in {".vue", ".ts", ".css", ".svg"})
     entry = dist / "index.html"
     html = entry.read_text(encoding="utf-8")
     paths.add(entry)
@@ -131,7 +131,9 @@ def _build_webview(python: str, lib: Path) -> None:
     internal = APP_DIR / "_internal"
     target = internal / HOST_NAME
     _run([python, "-B", "-m", "PyInstaller", "--noconfirm", "--onedir", "--console",
+          "--icon", str(PROJECT_ROOT / "packaging/analyzer.ico"),
           "--name", HOST_NAME, "--specpath", str(work), "--workpath", str(work),
+          "--paths", str(PROJECT_ROOT / "interfaces" / "webview"),
           "--distpath", str(internal), "--collect-all", "pythonnet", "--collect-all", "clr_loader",
           "--hidden-import", "clr", "--exclude-module", "webview",
           str(PROJECT_ROOT / "interfaces/webview/host.py")], cwd=PROJECT_ROOT)
@@ -189,6 +191,9 @@ def main() -> None:
     if host:
         _probe_webview()
     _write_zip()
+    if getattr(args, "installer", False):
+        from windows_setup import build_and_qualify
+        build_and_qualify(APP_DIR, build_info["version"])
     _print_size_report()
     print(f"[build] done: {APP_DIR}")
     print(f"[build] zip:  {ZIP_PATH}")
@@ -197,12 +202,16 @@ def main() -> None:
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Build AREV2 onedir bundle")
     parser.add_argument("--webview", action="store_true", help="Build and qualify the local WebView2 desktop")
+    parser.add_argument("--installer", action="store_true", help="Also build and test the Inno Setup package")
     parser.add_argument(
         "--diet-experiment",
         action="store_true",
         help="Skip --collect-all for pymupdf/fitz; hidden imports remain",
     )
-    return parser.parse_args()
+    args = parser.parse_args()
+    if args.installer and not args.webview:
+        parser.error("--installer requires --webview")
+    return args
 
 
 def _preflight() -> None:
@@ -230,6 +239,9 @@ def _product_inputs() -> list[dict[str, object]]:
     runtime_dirs = {"jobs", "locks", "input", "output", "storage", "__pycache__", ".tmp", ".pytest_cache", "build", "dist"}
     paths = {PROJECT_ROOT / "pyproject.toml", PROJECT_ROOT / "README.md", PROJECT_ROOT / "packaging" / "build_onedir.py"}
     paths.update(PROJECT_ROOT.glob("*.py"))
+    paths.update(PROJECT_ROOT.glob("packaging/*.iss"))
+    paths.add(PROJECT_ROOT / "packaging/analyzer.ico")
+    paths.update(PROJECT_ROOT.glob("packaging/windows_setup.py"))
     if (PROJECT_ROOT / "webclient/dist/index.html").is_file():
         paths.update(_webview_inputs())
     for package in ("src", "interfaces", "rule_editor"):
@@ -324,6 +336,8 @@ def _run_pyinstaller(*, diet_experiment: bool = False) -> None:
         "--clean",
         "--onedir",
         "--windowed",
+        "--icon",
+        str(PROJECT_ROOT / "packaging/analyzer.ico"),
         "--name",
         APP_NAME,
         "--distpath",

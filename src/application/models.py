@@ -222,6 +222,11 @@ class RulesetInventoryItem:
     modified_at: str = ""
     sha256: str = ""
     read_only: bool = False
+    additional_assay_keys: tuple[str, ...] = ()
+
+    @property
+    def manufacturer_keys(self) -> tuple[str, ...]:
+        return (self.assay_key, *self.additional_assay_keys)
 
 
 @dataclass(frozen=True)

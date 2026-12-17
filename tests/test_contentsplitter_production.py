@@ -82,6 +82,90 @@ def test_status_beside_title_preserves_header_even_without_page_metadata():
     assert split_assay_sections(text)[0].text == text
 
 
+def _wrapped_head(name="Anti-Chlamydia pneumoniae IgA", key="238a", **kwargs):
+    head = _report_head(name=name, key=key, **kwargs)
+    prefix, suffix = name.rsplit(" ", 1)
+    return [head[0].replace(name, prefix), suffix, *head[1:]]
+
+
+def test_wrapped_title_preserves_complete_measurement_and_original_offsets():
+    a = _wrapped_head() + ["Value: 123", "Anti-Chlamydia trachomatis IgG", "graph"]
+    b = _wrapped_head("Anti-Chlamydia trachomatis IgG", "0767", plate="P2") + ["Value: 456"]
+    c = _report_head("Third assay", "fade") + ["Value: 789"]
+    text = "\n".join(a + b + c)
+    sections = split_assay_sections(text, page_starts=(0, len(a)))
+    assert [s.assay_key for s in sections] == ["(238a)", "(0767)", "(fade)"]
+    for section, rows in zip(sections, (a, b, c)):
+        assert section.text == text[section.start:section.end] == "\n".join(rows)
+    assert sections[0].start == 0
+    assert sections[0].assay_name == "Anti-Chlamydia pneumoniae IgA"
+
+
+@pytest.mark.parametrize("title", [
+    ["Anti-Chlamydia pneumoniae", "IgA"],
+    ["Anti-Chlamydia pneumoniae", "IgA Validationskriterien nicht erfüllt"],
+    ["Anti-Chlamydia Validationskriterien erfüllt", "pneumoniae IgA"],
+])
+def test_wrapped_title_needs_no_assay_specific_exception(title):
+    text = "\n".join(title + _wrapped_head()[2:])
+    assert split_assay_sections(text)[0].text == text
+
+
+@pytest.mark.parametrize("title", [
+    ["Anti-Chlamydia pneumoniae Validationskriterien erfüllt", "IgG"],
+    ["Anti-Chlamydia trachomatis", "IgA"],
+    ["Anti-Chlamydia pneumoniae Validationskriterien erfüllt", "IgA Validationskriterien nicht erfüllt"],
+    ["Anti-Chlamydia pneumoniae", "IgA result"],
+])
+def test_inexact_wrapped_title_never_imports_unconfirmed_metadata(title):
+    rows = title + _wrapped_head()[2:]
+    assert split_assay_sections("\n".join(rows))[0].text == rows[-1]
+
+
+@pytest.mark.parametrize("index", [2, 3])
+def test_wrapped_title_alone_cannot_replace_missing_measurement_metadata(index):
+    rows = _wrapped_head()
+    rows[index] = "graph"
+    assert split_assay_sections("\n".join(rows))[0].text == rows[-1]
+
+
+@pytest.mark.parametrize("prefix", [["Anti-Chlamydia pneumoniae IgA (238a)"],
+                                    ["Anti-Chlamydia pneumoniae IgA", "(238a)"]])
+def test_wrapped_title_retains_adjacent_matching_anchors(prefix):
+    text = "\n".join(prefix + _wrapped_head())
+    assert split_assay_sections(text)[0].text == text
+
+
+def test_wrapped_title_does_not_override_conflicting_id_or_orphaned_header():
+    for prefix in (["Anti-Chlamydia pneumoniae IgA (0767)"], _wrapped_head(plate="P2")[:-1]):
+        with pytest.raises(ContentSplitError, match="assay_header_ambiguous"):
+            split_assay_sections("\n".join(prefix + _wrapped_head()))
+
+
+def test_wrapped_continuation_keeps_exact_measurement_and_next_boundary():
+    first = _wrapped_head() + ["A1"]
+    second = _wrapped_head() + ["A2"]
+    other = _report_head("Assay B", "fade") + ["B1"]
+    text = "\n".join(first + second + other)
+    a, b = split_assay_sections(text, page_starts=(0, len(first), len(first + second)))
+    assert a.text == text[a.start:a.end] == "\n".join(first + second)
+    assert b.text == text[b.start:b.end] == "\n".join(other)
+
+
+@pytest.mark.parametrize("changed", [{"plate": "P2"}, {"status": "nicht erfüllt"}, {"time": "12:30:01"}])
+def test_wrapped_continuation_must_have_identical_measurement(changed):
+    first = _wrapped_head() + ["A1"]
+    with pytest.raises(ContentSplitError, match="assay_header_ambiguous"):
+        split_assay_sections("\n".join(first + _wrapped_head(**changed)), page_starts=(0, len(first)))
+
+
+@pytest.mark.parametrize("starts", [(), (0,), (0, 1, 6), (0, 6, 8)])
+def test_wrapped_continuation_requires_intact_physical_page_headers(starts):
+    text = "\n".join(_wrapped_head() + ["A1"] + _wrapped_head())
+    with pytest.raises(ContentSplitError, match="assay_header_ambiguous"):
+        split_assay_sections(text, page_starts=starts)
+
+
 @pytest.mark.parametrize("title", [["Assay A (1111)"], ["Assay A", "(1111)"]])
 def test_matching_adjacent_keyed_title_remains_the_start(title):
     head = _report_head()

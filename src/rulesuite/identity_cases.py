@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable
 
-from src.assaycandidate.api import canonical_assay_key
+from src.assaycandidate.api import assay_bindings, canonical_assay_key
 from src.contentsplitter.api import AssaySection
 from src.resultstore.api import get_result_store_status, iter_original_report_sources
 
@@ -68,13 +68,12 @@ def _active_catalogue(root: Path, *, expected_index_sha256: str | None = None) -
     index = json.loads(raw_index)
     active: dict[str, dict[str, Any]] = {}
     signature = [hashlib.sha256(raw_index).hexdigest()]
-    for entry in index.get("assays", []):
-        key, filename = str(entry.get("assay_key") or ""), str(entry.get("ruleset_file") or "")
-        if not key or not filename:
-            continue
-        canonical = canonical_assay_key(key)
-        if canonical in active:
-            raise RuleSuiteError("assay_key_ambiguous_in_index")
+    try:
+        bindings = assay_bindings(index)
+    except ValueError as exc:
+        raise RuleSuiteError(str(exc)) from exc
+    for canonical, (key, entry) in bindings.items():
+        filename = str(entry.get("ruleset_file") or "")
         path = rules / filename
         if not path.resolve().is_relative_to(rules.resolve()):
             raise RuleSuiteError("identity_case_rule_path_invalid")
@@ -82,11 +81,11 @@ def _active_catalogue(root: Path, *, expected_index_sha256: str | None = None) -
             payload = path.read_bytes()
             rule = json.loads(payload)
             sha = hashlib.sha256(payload).hexdigest()
-            name = str(rule.get("assay_name") or "") if isinstance(rule, dict) and rule.get("assay_key") == key else ""
+            name = str(rule.get("assay_name") or "") if isinstance(rule, dict) and rule.get("assay_key") == entry["assay_key"] else ""
         except (OSError, ValueError, TypeError):
             # An unrelated invalid rule is not silently repaired by discovery.
             sha, name = "unavailable", ""
-        active[canonical] = {"assay_key": key, "assay_name": name, "ruleset_file": filename, "rule_sha256": sha}
+        active[canonical] = {"assay_key": key, "owner_key": entry["assay_key"], "assay_name": name, "ruleset_file": filename, "rule_sha256": sha}
         signature.append([key, filename, sha])
     return active, _digest(signature)
 
@@ -236,9 +235,11 @@ def observe_assay_identity_changes(
                   "assay_name": section.assay_name, "raw_assay_key": section.raw_assay_key}
         source["source_id"] = _digest(source)
         candidates = []
-        for key in sorted({item["key"] for item in matched}):
+        for key in sorted({canonical_assay_key(active[item["key"]]["owner_key"]) for item in matched}):
             item = dict(active[key])
-            item["name_evidence"] = sorted((dict(row) for row in matched if row["key"] == key), key=_digest)
+            owner = item.pop("owner_key")
+            item["name_evidence"] = sorted((dict(row) for row in matched
+                                             if active[row["key"]]["owner_key"] == owner), key=_digest)
             candidates.append(item)
         observations.append((section, source, candidates))
     if not observations:

@@ -1,11 +1,81 @@
-# WebView2 · Windows-Paket 2.5.1
+# WebView2 · Windows-Paket 2.6.2
 
 Das Windows-Release umfasst alle acht Bereiche einschließlich Statistik, Diagnose und Monatsarchiv.
 Der Quellstart und der klassische Build bleiben standardmäßig bei Tk. Ein mit
 `--webview` gebautes Windows-Paket startet dagegen direkt die lokale WebView2.
 Kein lokaler HTTP-Server. Keine neue Anmeldung außerhalb des gewählten Testbestands.
 
-## Paket verwenden
+## Installation (empfohlen, Windows 11 x64)
+
+1. Analyzer schließen und den bisherigen Datenordner sichern. Das Setup aus dem
+   Release starten. Es installiert für den aktuellen Windows-Benutzer in den
+   lokalen Programmordner und bietet eine Desktopverknüpfung an.
+2. Für den Umstieg den bisherigen Analyzer-Ordner **oberhalb von** `rules`
+   wählen. Für einen neuen Bestand den Vorschlag übernehmen. Ein fehlender oder
+   leerer Regelordner wird mit 21 Standardregeln für 25 Herstellerkennungen eingerichtet. Das gilt auch
+   beim Wechsel von einer vorhandenen Installation zu einem neuen Datenordner.
+   Liegen dort bereits andere Daten, fragt das Setup vor dem Ergänzen nach.
+3. Danach über das Startmenü öffnen. Für ein Update das neue Setup ausführen,
+   denselben Datenordner beibehalten. Die Deinstallation löscht diesen Bestand nicht.
+
+**Update auf 2.6.2:** Alle Analyzer-Instanzen schließen, auch an anderen
+Arbeitsplätzen mit gemeinsamem Regelordner. Setup starten und den bisherigen
+Datenordner beibehalten. Kein ZIP über die Installation entpacken.
+Vor der Installation wird der gesamte vorhandene Inhalt von `rules` inklusive
+Katalog, Entwürfen, Historie, inaktiven Regeln und Papierkorb unter
+`storage/Regelsicherungen/<Zeitstempel>_v<Vorgänger>/rules` gesichert.
+`manifest.json` enthält die SHA-256-Prüfsummen (Verzeichnisse mit / und null).
+Bei einer Erstübernahme ohne Versionsinformation steht im Namen „Bestand“.
+Leere neue Bestände benötigen keine Sicherung.
+
+Bei Änderungen während der Sicherung, Sperrdateien, umgeleiteten Regelpfaden
+oder Schreibfehlern bricht das Setup ab. Verzeichnisse mit Endung `.partial`
+sind **keine** fertigen Sicherungen. Frühere Sicherungen bleiben erhalten.
+Zur Wiederherstellung alle Instanzen schließen, den aktuellen Regelordner
+separat sichern, dann den vollständigen geprüften Sicherungsordner `rules`
+anstelle des bisherigen Ordners einsetzen und die Integrität in der RuleSuite
+prüfen. Die Regelsicherung ersetzt kein Backup der Ergebnisdatenbank.
+
+**Ältere Updates:** Ist nach dem Wechsel von 2.5.3 auf 2.6.0 die Meldung
+„WebView-Client unvollständig“ erschienen, die Anwendung schließen und das
+Setup von 2.6.2 über die bestehende Installation ausführen. Dasselbe Datenverzeichnis
+auswählen. Die vorherige Deinstallation ist nicht erforderlich. Veraltete
+WebView-Dateien werden nur bei bestätigter Herkunft und passender Prüfsumme
+entfernt. Unbekannte Dateien im Clientordner blockieren das Update; keine
+Regeldateien oder Ergebnisordner löschen.
+
+**Update von 2.5.3:** Unter **RuleSuite → Regelpaare prüfen** zeigt die Vorschau
+ANA Screen IgG, Anti-DFS70 IgG, Anti-Centromeres IgG und Anti-ENA ProfilePlus 1 IgG,
+soweit noch getrennt. Nur identische Paare ohne offene Bearbeitung werden nach
+„Sichern und zusammenführen“ umgestellt. Die Sicherung unter
+`storage/rulesuite/backup-…` enthält den bisherigen Katalog und alle aktiven
+Regeldateien. Zum Wiederherstellen bei geschlossener Anwendung den aktuellen
+Bestand sichern und die JSON-Dateien aus der Sicherung gemeinsam zurückkopieren.
+Die Ergebnisdatenbank bleibt unverändert.
+
+Neue Kennungen erscheinen unter **Änderungen**. „Bestehende Regel prüfen“ zeigt
+die Felder der betroffenen PDFs. Erst nach Zuordnung den Fall erneut verarbeiten.
+Bei anderem Layout eine eigene Regelvariante erstellen. Änderungen an einer
+gemeinsamen Regel gelten für alle angezeigten Kennungen; Prüfprofile, Chargen
+und Auswertungen bleiben je Kennung getrennt.
+
+Fehlt bei vorhandenen Regeln die `rules/index.json`, kann das Setup nach
+Bestätigung den **Standardkatalog** und fehlende Standarddateien ergänzen.
+Bei individuellen Zuordnungen stattdessen den eigenen Katalog aus der Sicherung
+wiederherstellen. Bei einem unveränderten Standardkatalog bietet das Setup nur
+die fehlenden Regeldateien zur Reparatur an. Individuelle Kataloge werden weder
+erweitert noch ersetzt. Beschädigte Dateien werden nicht überschrieben.
+Bei unbeaufsichtigter Installation bleiben Rückfragen ohne ausdrückliches
+`/CONFIRMRULES=1` abgelehnt (Abbruch vor dem Kopieren).
+
+Der Installer speichert den Pfad in `are-data.path` neben der EXE. Ein ausdrücklich
+gesetztes `ARE_HOME` hat beim Start weiterhin Vorrang. Die Microsoft Evergreen
+Runtime wird geprüft. Fehlt sie, wird der mitgelieferte Microsoft-Downloader nur
+nach Zustimmung gestartet (Internet erforderlich). Offline muss die IT die Runtime
+vorher bereitstellen. Die Oberfläche wird während der Installation ohne Labordaten
+gestartet und muss ein Startsignal liefern.
+
+## Portable Alternative (ZIP)
 
 Das gesamte ZIP in einen neuen Ordner entpacken und dort AnalyzerResultExtractorV2.exe
 starten. Die Unterordner einschließlich `_internal/AREWebView`, die Regeln und
@@ -36,6 +106,17 @@ $env:ARE_WEBVIEW = '1'
 Der Pilot speichert echte Entscheidungen in der im gewählten Bestand konfigurierten SQLite-Datei.
 Bei Testkopien auch absolute Datenbank- und PDF-Pfade prüfen. Für den normalen Tk-Start
 das PowerShell-Fenster schließen oder `$env:ARE_WEBVIEW = '0'` setzen.
+
+## Installer bauen
+
+Nach Einrichtung der WebView-Umgebung Inno Setup 6.7.4 und den signierten
+Microsoft Evergreen Bootstrapper wie in der Windows-CI beziehen und verifizieren.
+`ARE_ISCC` und `ARE_WEBVIEW_BOOTSTRAPPER` auf die vollständigen Dateipfade setzen.
+In einer frischen Arbeitskopie `python packaging/build_onedir.py --webview --installer`
+aufrufen. Das Setup und das optionale ZIP liegen danach unter `packaging/dist_output`.
+Lokal wird eine Variante ohne Registrierung und Verknüpfungen getestet, auf dem
+temporären GitHub-Windows-Rechner der echte Installer einschließlich Deinstallation.
+Bei bestehender Setup-Datei in der Ausgabe eine neue Arbeitskopie wählen.
 
 ## Bedienung und Grenzen
 
@@ -74,8 +155,18 @@ eine Notiz in die aktuelle Prüfung, Escape und Schließen verwerfen den Entwurf
   zeigt nur eindeutig zuordenbare Treffer. Im Text kann eine Auswahl als
   Vorschlag für den Regex-Baukasten dienen.
 - Rechts bearbeiten, den Ausdruck testen und die Änderung anwenden. Im geführten
-  Modus übernimmt „Übernehmen & weiter“ das Feld. Der Baukasten öffnet sich über
-  dem Editor; auch bei 800 × 600 bleiben seine Eingaben zusammen sichtbar.
+  Modus übernimmt „Übernehmen & weiter“ das Feld. Am Griff links ein Feld auf
+  die gewünschte Position ziehen oder die Pfeile verwenden. Ein Ziehen ist ein
+  einziger Schritt: Die Reihenfolge wird sofort gespeichert und lässt sich mit einem Klick zurücksetzen.
+- Der Regex-Baukasten ist ein eigenes verschiebbares Windows-Fenster, auch auf
+  einem zweiten Bildschirm. Der Editor bleibt bis zum Schließen gesperrt.
+  X und Esc merken den Zwischenstand pro Feld. „Abbrechen“ verwirft ihn,
+  „Ins Feld übernehmen“ setzt den Ausdruck im Formular. Bei einer neuen Markierung
+  ersetzt erst „Auswahl verwenden“ vorhandene Eingaben. Die Baukasten-Eingaben
+  werden beim Verlassen des Editors gelöscht und nicht in die Regeln geschrieben.
+- Die PDF-Vorschau bereitet die nächste Seite im Hintergrund vor. Bereits geladene
+  Seiten verwendet sie nur bei unveränderter PDF erneut. Der Speicher ist auf vier
+  Seiten und 24 MiB codierte Bilddaten pro geöffnetem Dokument begrenzt.
 - „Regel prüfen“ testet die gewählte PDF und sucht selbstständig einen zweiten
   Bericht. Eine fehlgeschlagene Zweitprüfung sperrt die Aktivierung. Fehlt
   ein zweiter geeigneter Bericht, zeigt die RuleSuite eine Warnung, keinen

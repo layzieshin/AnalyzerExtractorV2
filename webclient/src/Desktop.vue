@@ -65,7 +65,7 @@ const badges:Record<string,string>={review:'open',changes:'changes'}
     @home="go('home')" @logout="$emit('logout')"/>
   <div v-else class="desk">
     <nav>
-      <strong class="brand"><i>A</i> Analyzer</strong>
+      <strong class="brand"><img src="./analyzer.svg" alt="" width="34" height="34"> Analyzer</strong>
       <button v-for="[key,title,icon] in nav" :key="key" :aria-current="key===tab" :disabled="busy"
         @click="go(key)"><Icon :name="icon"/>{{title}}
         <small v-if="state?.[badges[key]]">{{state[badges[key]]}}</small>

@@ -9,11 +9,11 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from src.assaycandidate.api import canonical_assay_key
+from src.assaycandidate.api import assay_bindings, canonical_assay_key
 
 from .errors import RuleSuiteError
 from .identity_cases import _catalogue_path, _digest, _load_catalogue, _name_key, _path_key
-from .json_io import _write_json_atomic
+from .json_io import _write_bytes_atomic, _write_json_atomic
 from .lifecycle import _active_ruleset_path, _publish_new_draft_exclusive, rulesuite_draft_lock, rulesuite_lifecycle_lock
 from .templates import blank_draft_data, draft_path_for_assay
 
@@ -41,9 +41,8 @@ def identity_activation_committed(root: Path, case: dict[str, Any]) -> bool:
     # index must actually expose the exact prepared new rule first.
     try:
         index = json.loads((root / "rules" / "index.json").read_bytes())
-        matches = [row for row in index.get("assays", [])
-                   if canonical_assay_key(str(row.get("assay_key") or "")) == case["assay_key"]]
-        if len(matches) != 1 or matches[0].get("ruleset_file") != activation.get("ruleset_file"):
+        owner = assay_bindings(index)[case["assay_key"]][1]
+        if owner.get("ruleset_file") != activation.get("ruleset_file"):
             return False
         target = root / "rules" / str(activation["ruleset_file"])
         return hashlib.sha256(target.read_bytes()).hexdigest() == activation.get("rule_sha256")
@@ -109,6 +108,105 @@ def _new_case_draft_path(root: Path, key: str) -> Path:
     return path
 
 
+def _check_sources(root, case, paths, rule):
+    from tempfile import TemporaryDirectory
+    from .rulesuite import RuleSuite
+
+    key = case["assay_key"]
+    expected = _name_key(rule["assay_name"])
+    if not expected or {_name_key(name) for name in case["observed_names"]} != {expected}:
+        raise RuleSuiteError("Uneindeutiger Assayname. Bitte eigene Variante anlegen.")
+    fields = [row["key"] for row in rule["extract_rules"]["fields"]]
+    if not fields or len(fields) != len(set(fields)):
+        raise RuleSuiteError("Regelfelder bitte zuerst prüfen.")
+    reports, seen = [], set()
+    with TemporaryDirectory() as temp:
+        draft = Path(temp) / "preview.draft.json"
+        _write_json_atomic(draft, {**rule, "assay_key": key})
+        for row in case["sources"]:
+            path = Path(paths[row["source_id"]])
+            payload = path.read_bytes()
+            digest = hashlib.sha256(payload).hexdigest()
+            if digest != row["pdf_sha256"]:
+                raise RuleSuiteError("Die betroffene PDF wurde verändert.")
+            if digest in seen:
+                continue
+            seen.add(digest)
+            pdf = Path(temp) / "source.pdf"
+            pdf.write_bytes(payload)
+            ok = False
+            try:
+                result = RuleSuite().preview_extract(str(root), str(pdf), key, draft_path=str(draft), strict=True)
+                header, data = result["assay_header"], result["data"]
+                ok = (header["assay_key"] == key and _name_key(header["assay_name"]) == expected
+                      and result["assay_block_sha256"] == row["assay_block_sha256"]
+                      and all(data.get(field) is not None and str(data[field]).strip() for field in fields))
+            except (RuntimeError, ValueError, RuleSuiteError) as exc:
+                data = getattr(exc, "partial_data", {}) or {}
+            reports.append({"file": path.name, "ok": ok, "fields": {field: data.get(field) for field in fields}})
+    return reports
+
+
+def check_shared_rule(project_root: str, case_id: str, *, store_path: str, expected_identity_token: str,
+                      source_assay_key: str, expected_rule_sha256: str, paths: dict, confirmation=None):
+    """Test exact PDF snapshots; only publish a previously previewed decision."""
+    root = Path(project_root).resolve()
+    path = _catalogue_path(root)
+    index_path = root / "rules" / "index.json"
+    catalogue = _load_catalogue(path)
+    case = catalogue["cases"].get(case_id)
+    if (not case or case.get("project_root") != str(root) or case["store_path"] != _path_key(store_path)
+            or case["identity_token"] != expected_identity_token or case.get("assignment") or case.get("activation")):
+        raise RuleSuiteError("Der Fall wurde geändert. Bitte neu laden.")
+    key = case["assay_key"]
+    original = index_path.read_bytes()
+    index = json.loads(original)
+    bindings = assay_bindings(index)
+    reserved = index.get("inactive_groups", {})
+    if key in bindings or key in reserved or any(key in ids for ids in reserved.values()):
+        raise RuleSuiteError("Kennung bereits vergeben.")
+    source, filename, raw = _active_ruleset_path(str(root), source_assay_key)
+    sha = hashlib.sha256(raw).hexdigest()
+    if sha != expected_rule_sha256 or not any(c["assay_key"] == source_assay_key and c["rule_sha256"] == sha
+                                               for c in case["candidate_assays"]):
+        raise RuleSuiteError("Regel geändert. Bitte neu prüfen.")
+    reports = _check_sources(root, case, paths, json.loads(raw))
+    ok = bool(reports) and all(report["ok"] for report in reports)
+    token = _digest([case, source_assay_key, sha, hashlib.sha256(original).hexdigest(), reports])
+    if confirmation is None:
+        return {"reports": reports, "token": token if ok else "", "ok": ok}
+    if not ok or confirmation != token:
+        raise RuleSuiteError("Vorschau nicht mehr gültig oder Felder unvollständig.")
+    with rulesuite_lifecycle_lock(str(root)):
+        before = path.read_bytes()
+        current = json.loads(before)
+        if (current["cases"].get(case_id) != case or source.read_bytes() != raw or index_path.read_bytes() != original
+                or any(hashlib.sha256(Path(paths[row["source_id"]]).read_bytes()).hexdigest() != row["pdf_sha256"]
+                       for row in case["sources"])
+                or _new_case_draft_path(root, key).exists()
+                or any(c != case and c["assay_key"] == key for c in current["cases"].values())):
+            raise RuleSuiteError("Regel, Entwurf oder Fall geändert. Bitte neu prüfen.")
+        owner = bindings[canonical_assay_key(source_assay_key)][1]
+        owner.setdefault("additional_assay_keys", []).append(key)
+        assay_bindings(index)
+        case["assignment"] = {"source_assay_key": source_assay_key, "source_rule_sha256": sha,
+                              "initialization": "shared", "identity_token": expected_identity_token,
+                              "confirmed_at_utc": datetime.now(timezone.utc).isoformat()}
+        case["activation"] = {"assay_key": key, "ruleset_file": filename, "rule_sha256": sha,
+                              "assignment_sha256": _digest(case["assignment"]),
+                              "publication": "prepared", "proof_sha256": token}
+        current["cases"][case_id] = case
+        _write_json_atomic(path, current)
+        try:
+            _write_json_atomic(index_path, index)
+        except Exception:
+            if index_path.read_bytes() == original and _load_catalogue(path) == current:
+                _write_bytes_atomic(path, before)
+            raise
+        finalize_identity_publication(root, key)
+        return {"ok": True}
+
+
 def confirm_assay_identity_case(
     project_root: str, case_id: str, *, store_path: str, expected_identity_token: str,
     source_assay_key: str, expected_rule_sha256: str, initialization: str,
@@ -136,7 +234,7 @@ def confirm_assay_identity_case(
             raise RuleSuiteError("identity_case_explicit_candidate_required")
         key = str(case["assay_key"])
         index = json.loads((root / "rules" / "index.json").read_bytes())
-        if any(canonical_assay_key(str(row.get("assay_key") or "")) == key for row in index.get("assays", [])):
+        if key in assay_bindings(index):
             raise RuleSuiteError("identity_case_new_id_already_active")
         _source, filename, source_bytes = _active_ruleset_path(str(root), source_assay_key)
         source_hash = hashlib.sha256(source_bytes).hexdigest()

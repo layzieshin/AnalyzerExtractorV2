@@ -2,6 +2,7 @@
 import hashlib
 import json
 
+from src.ruleresolver.api import verifies_rule_binding
 from src.extractor.api import capture_spans
 from src.normalizer.api import normalize_lines
 from src.parser.api import positioned_lines
@@ -76,7 +77,7 @@ def locate(document, proof):
     if hashlib.sha256(raw.encode()).hexdigest() != snapshot.get("rule_sha256"):
         return result
     rule = json.loads(raw)
-    if rule != snapshot["ruleset"] or rule["assay_key"] != proof["assay_key"]:
+    if rule != snapshot["ruleset"] or not verifies_rule_binding(snapshot, proof["assay_key"]):
         return result
     fields = rule["extract_rules"]
     result["order"] = [field["key"] for field in fields["fields"]]

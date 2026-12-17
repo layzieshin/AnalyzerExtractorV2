@@ -15,5 +15,5 @@ button.primary:hover:enabled{background:#12595d;color:white}
 .login input{display:block;margin-top:8px;border:1px solid #aebdca}
 .login p{color:var(--muted)}
 .brand{display:flex;align-items:center;gap:11px;font-size:19px}
-.brand i{font-style:normal;background:#198486;font-size:21px;border-radius:8px;display:grid;place-items:center;width:34px;height:34px;color:#fff}
+.brand img{display:block;flex:none}
 .error{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:#fff1ef;color:#97232e;padding:15px;border-radius:6px}

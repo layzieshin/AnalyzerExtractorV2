@@ -1482,6 +1482,9 @@ def _webview_requested() -> bool:
 def run_entry(module_file: str | Path) -> None:
     app_root = resolve_app_root(Path(module_file))
     if os.getenv("ARE_SMOKE_EXIT", "").strip() == "1":
+        if getattr(sys, "frozen", False) and _webview_requested():
+            from interfaces.webview.desktop import _check_packaged_client, host_command
+            _check_packaged_client(host_command()[1])
         run_startup_smoke_check(app_root)
     elif os.getenv("ARE_START_RULE_EDITOR", "").strip() == "1":
         from rule_editor_main import RuleEditorWindow
@@ -1492,12 +1495,11 @@ def run_entry(module_file: str | Path) -> None:
 
         try:
             run(app_root)
-        except (OSError, RuntimeError):
+        except (OSError, RuntimeError) as exc:
             if not getattr(sys, "frozen", False):
                 raise
             from tkinter import messagebox
-            if messagebox.askyesno("WebView nicht verfügbar", "Bitte das vollständige Paket und die "
-                                   "Microsoft Edge WebView2-Laufzeit prüfen.\nKlassische Ansicht öffnen?"):
+            if messagebox.askyesno("WebView nicht verfügbar", f"{exc}\n\nKlassische Ansicht öffnen?"):
                 main(project_root=app_root)
     else:
         main(project_root=app_root)
@@ -2092,7 +2094,9 @@ class AnalyzerDesktopApp(tk.Tk):
                 key = str(getattr(item, "assay_key", "") or "")
                 name = str(getattr(item, "assay_name", "") or "").strip()
                 if key and name:
-                    names.setdefault(key, set()).add(name)
+                    ids = getattr(item, "manufacturer_keys", (key,))
+                    for identifier in ids:
+                        names.setdefault(identifier, set()).add(name + (" · " + identifier if len(ids) > 1 else ""))
             result["qc_assay_names"] = {key: next(iter(values)) for key, values in names.items() if len(values) == 1}
         except Exception:
             result["qc_configuration_error"] = "Assaynamen konnten nicht geladen werden. Prüfprofile bleiben an ihre Kennungen gebunden."
@@ -3174,8 +3178,10 @@ class AnalyzerDesktopApp(tk.Tk):
                     key = str(getattr(item, "assay_key", "") or "")
                     if key:
                         label = str(getattr(item, "assay_name", "") or "Assayname fehlt")
-                        assays.append((label, key))
-                        fields[key] = self._services.rules.list_fields(key)
+                        ids = getattr(item, "manufacturer_keys", (key,))
+                        for identifier in ids:
+                            assays.append((label + (" · " + identifier if len(ids) > 1 else ""), identifier))
+                            fields[identifier] = self._services.rules.list_fields(identifier)
             return state, assays, fields
 
         def loaded(payload):

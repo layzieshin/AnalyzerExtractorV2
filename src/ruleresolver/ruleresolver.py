@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 from typing import Any, Dict
 
+from src.assaycandidate.api import assay_bindings, canonical_assay_key
 from .model import RuleSet
 
 
@@ -13,25 +14,41 @@ class RuleResolverError(RuntimeError):
     pass
 
 
+def verifies_rule_binding(snapshot: dict, key: str) -> bool:
+    """Check only frozen evidence; a later catalog may be entirely different."""
+    rule = snapshot.get("ruleset", {})
+    binding = snapshot.get("rule_binding")
+    if binding is None:
+        return rule.get("assay_key") == key
+    try:
+        index = binding["index"]
+        if (binding["version"] != 1 or binding["matched_key"] != key or
+                hashlib.sha256(index.encode()).hexdigest() != binding["index_sha256"]):
+            return False
+        raw, row = assay_bindings(json.loads(index))[canonical_assay_key(key)]
+        return (raw == key and row["assay_key"] == rule["assay_key"]
+                and row["ruleset_file"] == snapshot["ruleset_file"])
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return False
+
+
 class RuleResolver:
-    def resolve_ruleset(self, assay_key: str, rules_dir: str, rules_index_path: str) -> RuleSet:
+    def resolve_ruleset(self, assay_key: str, rules_dir: str, rules_index_path: str, *, index_bytes=None) -> RuleSet:
         try:
-            idx = json.loads(Path(rules_index_path).read_text(encoding="utf-8"))
+            raw = Path(rules_index_path).read_bytes() if index_bytes is None else index_bytes
+            mapping = assay_bindings(json.loads(raw))
         except Exception as e:
             raise RuleResolverError(f"Cannot read index.json: {e}") from e
-
-        mapping: Dict[str, str] = {}
-        for a in idx.get("assays", []):
-            k = a.get("assay_key")
-            f = a.get("ruleset_file")
-            if k and f:
-                mapping[k] = f
-
-        if assay_key not in mapping:
+        matched = mapping.get(canonical_assay_key(assay_key))
+        if not matched:
             raise RuleResolverError(f"Unknown assay_key: {assay_key}")
-
-        ruleset_file = mapping[assay_key]
+        assay_key, row = matched
+        ruleset_file = row.get("ruleset_file")
+        if not isinstance(ruleset_file, str) or not ruleset_file or Path(ruleset_file).name != ruleset_file:
+            raise RuleResolverError("Invalid ruleset_file")
         path = Path(rules_dir) / ruleset_file
+        if path.resolve().parent != Path(rules_dir).resolve():
+            raise RuleResolverError("Invalid ruleset_file")
         if not path.exists():
             raise RuleResolverError(f"RuleSet file not found: {path}")
 
@@ -42,7 +59,7 @@ class RuleResolver:
         except Exception as e:
             raise RuleResolverError(f"Cannot parse RuleSet JSON: {e}") from e
 
-        if data.get("assay_key") != assay_key:
+        if data.get("assay_key") != row["assay_key"]:
             raise RuleResolverError("RuleSet assay_key mismatch")
 
         for req in ("lot_rule", "extract_rules", "excel_rules"):
@@ -50,7 +67,11 @@ class RuleResolver:
                 raise RuleResolverError(f"RuleSet missing required section: {req}")
 
         _validate_runtime_ruleset(data)
-        return RuleSet(assay_key=assay_key, ruleset_file=ruleset_file, data=data,
+        binding = None
+        if row.get("additional_assay_keys"):
+            binding = {"version": 1, "index_sha256": hashlib.sha256(raw).hexdigest(),
+                       "index": raw.decode("utf-8"), "matched_key": assay_key}
+        return RuleSet(assay_key=assay_key, binding=binding, ruleset_file=ruleset_file, data=data,
                        source_text=source_text, source_sha256=hashlib.sha256(source_bytes).hexdigest())
 
 

@@ -6,6 +6,7 @@ from uuid import uuid4
 
 from src.ingestion.api import verified_pdf_source
 from src.jobcontroller.api import get_job_evidence, new_import_scope, verify_completed_job
+from src.ruleresolver.api import verifies_rule_binding
 from src.resultvalidation.api import validate_import
 
 
@@ -41,6 +42,9 @@ def _automatic(services, record, settings, rule, initials, active, result):
                     "path": record.original_path}
 
         def check(state):
+            frozen = state.get("source_provenance") or {}
+            if "rule_binding" in frozen and not verifies_rule_binding(frozen, state["assay_key"]):
+                return False
             # Recheck mutable inputs after BEGIN IMMEDIATE, before appending.
             if (not active() or services.settings.load() != settings or services.settings.automatic_rule() != rule
                     or _device(settings, services.settings.get_device_inventory()) != device):

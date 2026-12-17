@@ -14,6 +14,7 @@ class Draft:
         self.rules = rules
         self.path = path
         self.undo = []
+        self.keys = ()
         self.redo = []
         self.document = self.proof = None
         self._refresh()
@@ -23,6 +24,8 @@ class Draft:
         self.revision = self.rules.draft_content_revision(self.path)
         self.data = self.rules.load_draft(self.path)
         self.key = self.data["assay_key"]
+        if self.key not in self.keys:
+            self.keys = self.rules.manufacturer_keys(self.key)
         self.check(self.ticket)
 
     def check(self, ticket):
@@ -39,7 +42,7 @@ class Draft:
                 self.document = self.proof = None
                 note = (note + " Die Vorschau ist nicht mehr aktuell. Bitte PDF neu laden.").strip()
         return {"ticket": self.ticket, "data": self.data, "undo": bool(self.undo), "redo": bool(self.redo),
-                "note": note, "document": preview}
+                "note": note, "document": preview, "keys": self.keys}
 
     def change(self, action, args):
         rules = self.rules
@@ -68,7 +71,7 @@ class Draft:
                 elif action == "ruleDuplicate":
                     rules.duplicate_field(path, key, args["newKey"])
                 elif action == "ruleMove":
-                    rules.move_field(path, key, args["direction"])
+                    rules.move_field(path, key, args["direction"], target_index=args.get("targetIndex"))
                 elif action == "ruleMeta":
                     rules.update_draft_meta(path, assay_key=self.key, assay_name=args["name"],
                         lot_regex=args["lot"], excel_filename_template=args["filename"],
@@ -80,6 +83,10 @@ class Draft:
             self.undo = [*self.undo[-39:], self.data]
             self.redo.clear()
         self._refresh()
+        if action == "ruleMove":
+            # Only order changed. The displayed PDF, hit geometry and unsaved form stay in the editor.
+            return {"ticket": self.ticket, "undo": bool(self.undo), "redo": bool(self.redo),
+                    "order": [field["key"] for field in self.data["extract_rules"]["fields"]]}
         return self.present("Entwurf gespeichert.")
 
     def test_draft(self):

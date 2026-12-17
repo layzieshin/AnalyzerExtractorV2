@@ -32,6 +32,7 @@ def list_rulesets(project_root: str) -> List[Dict[str, Any]]:
 
         entry: Dict[str, Any] = {
             "assay_key": key,
+            "additional_assay_keys": tuple(row.get("additional_assay_keys", [])),
             "ruleset_file": file_name,
             "assay_name": "",
             "field_count": 0,

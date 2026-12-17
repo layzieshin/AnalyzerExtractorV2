@@ -13,7 +13,7 @@ const filter=ref(''),device=ref(''),state=ref(''),tab=ref('Auswertung')
 const labels:Record<string,string>={unconfigured:'Nicht eingerichtet',open:'Offen',closed:'Abgeschlossen'}
 const limits:Record<string,string>={within_limit:'Innerhalb der Grenze',exceeded:'Grenze überschritten',not_configured:'Kein Grenzwert',not_applicable:'Nicht anwendbar',unavailable:'Nicht verfügbar'}
 const filtered=computed(()=>rows.value.filter(r=>(!device.value||r.device===device.value)&&(!state.value||r.state===state.value)
-  && [r.name,r.lot].join(' ').toLowerCase().includes(filter.value.toLowerCase())))
+  && [r.name,r.identifier,r.lot].join(' ').toLowerCase().includes(filter.value.toLowerCase())))
 const pending=ref(''),witness=ref(''),note=ref(''),explain=ref(false),choices=ref<any>({})
 const series=computed(()=>view.value?.series[control.value])
 const actions:Record<string,string>={qcSave:'Charge speichern',qcReopen:'Wieder öffnen',qcClose:'Charge abschließen'}
@@ -74,13 +74,13 @@ onMounted(refresh)
       <p v-if="!filtered.length&&!busy">Keine passenden Chargen. Bitte Filter, Prüfprofil und importierte Messungen prüfen.</p>
       <table v-else><thead><tr><th>Assay</th><th>Charge</th><th>Gerät</th><th>Beginn</th><th>Status</th></tr></thead>
         <tbody><tr v-for="r in filtered" :key="r.id">
-          <td><button class="link" @click="run(()=>select(r))">{{r.name}}</button></td>
+          <td><button class="link" @click="run(()=>select(r))">{{r.name}}</button><small>{{r.identifier}}</small></td>
           <td>{{r.lot}}</td><td>{{r.device}}</td><td>{{dateTime(r.start)}}</td><td>{{labels[r.state]}}</td>
         </tr></tbody></table>
     </article>
     <template v-else>
       <div class="bar"><div class="actions">
-        <button @click="clear">← Chargen</button><h2>{{view?.name||row.name}}</h2>
+        <button @click="clear">← Chargen</button><h2>{{view?.name||row.name}} · {{row.identifier}}</h2>
         <span>{{row.lot}} · {{row.device}}</span></div>
         <b class="okText">{{version?'Archiv · '+version:labels[row.state]}}</b></div>
       <div class="bar">
@@ -151,7 +151,7 @@ onMounted(refresh)
   </div>
   <ConfirmAction v-if="pending" :title="actions[pending]" :action="actions[pending]" :busy="busy" :error="error"
     :disabled="pending==='qcClose'?!witness:pending==='qcReopen'?!note.trim():false" @confirm="commit" @cancel="pending='';error=''">
-    <p>{{row.name}} · {{row.lot}} · {{row.device}}</p>
+    <p>{{row.name}} · {{row.identifier}} · {{row.lot}} · {{row.device}}</p>
     <template v-if="pending==='qcClose'">
       <p>Der Abschluss speichert die aktuelle Auswertung samt PDF dauerhaft. Bitte die Folgecharge bestätigen.</p>
       <select aria-label="Folgecharge" v-model="witness"><option value="">Folgecharge wählen</option>

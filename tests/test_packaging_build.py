@@ -20,6 +20,44 @@ def _load_build_onedir():
     return module
 
 
+def test_setup_refusal_requires_the_expected_reason(tmp_path, monkeypatch):
+    module = runpy.run_path(str(Path(__file__).resolve().parents[1] / "packaging/windows_setup.py"))
+    setup, program = tmp_path / "test.exe", tmp_path / "App"
+
+    def refused(args, **kwargs):
+        log = Path(next(arg[5:] for arg in args if arg.startswith("/LOG=")))
+        log.write_text("12:00:00   PrepareToInstall failed: Regeln nicht geändert. Test", encoding="utf-8-sig")
+        return SimpleNamespace(returncode=7)
+
+    monkeypatch.setattr(subprocess, "run", refused)
+    module["_install"](setup, program, None, reject="Regeln nicht geändert.")
+    with pytest.raises(RuntimeError, match="got 7: Regeln nicht geändert"):
+        module["_install"](setup, program, None, reject="Unbekannte oder veränderte WebView-Datei.")
+    with pytest.raises(RuntimeError, match="test.exe failed: 7: Regeln nicht geändert"):
+        module["_install"](setup, program, None)
+
+
+def test_installed_root_is_separate_from_program_and_preserves_override(tmp_path, monkeypatch):
+    import sys
+    from src.runtime.api import resolve_app_root
+    program = tmp_path / "program"
+    data = tmp_path / "Bisherige Daten ü"
+    program.mkdir()
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(program / "app.exe"))
+    monkeypatch.delenv("ARE_HOME", raising=False)
+    assert resolve_app_root() == program.resolve()
+    marker = program / "are-data.path"
+    marker.write_text(str(data) + "\n", encoding="utf-8-sig")
+    assert resolve_app_root() == data.resolve()
+    assert not data.exists()
+    marker.write_text("relative", encoding="utf-8")
+    with pytest.raises(RuntimeError, match="are-data"):
+        resolve_app_root()
+    monkeypatch.setenv("ARE_HOME", str(tmp_path))
+    assert resolve_app_root() == tmp_path.resolve()
+
+
 def test_webview_frozen_start_uses_only_packaged_host(monkeypatch, tmp_path):
     import sys
     from interfaces.tk import test_app
@@ -43,6 +81,47 @@ def test_webview_frozen_start_uses_only_packaged_host(monkeypatch, tmp_path):
     monkeypatch.setenv("ARE_WEBVIEW", "1")
     monkeypatch.setenv("ARE_LEGACY_UI", "true")
     assert not test_app._webview_requested()
+
+
+def test_webview_failure_distinguishes_download_mark_without_changing_it(tmp_path):
+    from interfaces.webview.desktop import _host_failure
+
+    assert "fehlt" in _host_failure(tmp_path)
+    dll = tmp_path / "_internal/pythonnet/runtime/Python.Runtime.dll"
+    dll.parent.mkdir(parents=True)
+    dll.write_bytes(b"fixture")
+    assert "Internetdownload" not in _host_failure(tmp_path)
+    zone = Path(str(dll) + ":Zone.Identifier")
+    zone.write_bytes(b"[ZoneTransfer]\r\nZoneId=3\r\n")
+    assert "Internetdownload" in _host_failure(tmp_path)
+    assert b"ZoneId=3" in zone.read_bytes()
+
+
+def test_frozen_smoke_rejects_stale_client_even_if_new_files_are_correct(tmp_path, monkeypatch):
+    import sys
+    from interfaces.tk import test_app
+
+    host = tmp_path / "_internal/AREWebView"
+    assets = host / "client/assets"
+    assets.mkdir(parents=True)
+    files = {"client/index.html": b"html", "client/assets/index-latest.js": b"js"}
+    for name, payload in files.items():
+        (host / name).write_bytes(payload)
+    (tmp_path / "build-info.json").write_text(json.dumps({"webview": {
+        name: hashlib.sha256(payload).hexdigest() for name, payload in files.items()}}))
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "ARE.exe"))
+    monkeypatch.setenv("ARE_SMOKE_EXIT", "1")
+    for key in ("ARE_WEBVIEW", "ARE_LEGACY_UI", "ARE_HOME"):
+        monkeypatch.delenv(key, raising=False)
+    calls = []
+    monkeypatch.setattr(test_app, "run_startup_smoke_check", calls.append)
+    test_app.run_entry(tmp_path / "test_app_main.py")
+    assert len(calls) == 1
+    (assets / "index-previous.js").write_bytes(b"old")
+    with pytest.raises(RuntimeError, match="WebView-Client"):
+        test_app.run_entry(tmp_path / "test_app_main.py")
+    assert len(calls) == 1
 
 
 def test_frozen_webview_rejects_missing_or_damaged_script(tmp_path):
@@ -176,6 +255,7 @@ def _synthetic_project(tmp_path):
         "test_app_main.py": b"# synthetic entry\r\n", "src/owner/api.py": b"# synthetic code\r\n",
         "packaging/build_onedir.py": b"# synthetic builder\r\n", "rules/index.json": b'{"assays":[]}',
         "rules/runtime.json": b"{}", "rules/drafts/private.json": b"{}", "jobs/private.json": b"{}",
+        "packaging/analyzer.ico": b"synthetic icon",
         "rules/trash/old.json": b"{}", "rules/inactive/old.json": b"{}",
     }.items():
         destination = tmp_path / path
@@ -217,7 +297,7 @@ def test_nested_runtime_directories_are_not_inputs_but_code_assets_and_rules_are
         path.write_bytes(b"local runtime data")
         runtime.append(path)
     product = [tmp_path / relative for relative in ("src/runtime/api.py", "src/owner/jobs.py",
-        "interfaces/tk/assets/theme.json", "rule_editor/assets/help.md", "rules/runtime.json")]
+        "interfaces/tk/assets/theme.json", "rule_editor/assets/help.md", "rules/runtime.json", "packaging/analyzer.ico")]
     for path in product:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(b"static product input")

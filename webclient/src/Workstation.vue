@@ -167,7 +167,7 @@ onBeforeUnmount(()=>{window.removeEventListener('keydown',keydown);observer.disc
 <template>
   <div class="workspace" @click="unfocus">
     <aside v-if="rail">
-      <strong class="brand"><i>A</i> Analyzer</strong>
+      <strong class="brand"><img src="./analyzer.svg" alt="" width="34" height="34"> Analyzer</strong>
       <div class="queueTitle">Arbeitsliste <span>{{entries.length}}</span>
         <button class="icon" title="Aktualisieren" @click="refresh" :disabled="busy"><Icon name="refresh"/></button>
       </div>

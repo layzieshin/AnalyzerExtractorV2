@@ -14,14 +14,24 @@ const statuses=['Aktiv','Entwurf','Inaktiv','Historie','Papierkorb']
 const state:Record<string,string>={active:'Aktiv',draft:'Entwurf',inactive:'Inaktiv',history:'Historie',trash:'Papierkorb'}
 const filter=ref(['Aktiv','Entwurf']),q=ref(''),sort=ref('name'),reverse=ref(false)
 const name=ref(''),key=ref(''),include=ref(true),discovery=ref<any>(),confirmation=ref(''),integrity=ref<any>()
-const titles:Record<string,string>={create:'Neuer Assay',clone:'Regel duplizieren',details:'Regeldetails',actions:'Regel verwalten',
+const merge=ref<any>()
+function mergeRules(){
+  run(async()=>{
+    const result=await props.request('ruleMergeConfirm',{confirmation:merge.value.confirmation})
+    modal.value=''
+    await list()
+    message.value=result.count?result.count+' Regelpaare zusammengeführt. Sicherung: '+result.backup:'Keine Änderungen.'
+    emit('update')
+  })
+}
+const titles:Record<string,string>={merge:'Regelpaare zusammenführen',create:'Neuer Assay',clone:'Regel duplizieren',details:'Regeldetails',actions:'Regel verwalten',
  integrity:'Integrität des Regelkatalogs',deactivate:'Regel deaktivieren',discard:'Entwurf verwerfen',delete:'Endgültig löschen',trash:'In Papierkorb verschieben'}
 const explanations:Record<string,string>={deactivate:'Die Regel wird nicht mehr für neue Importe verwendet.',
  discard:'Nur der gespeicherte Entwurf und sein Prüfnachweis werden entfernt. Aktive Regel und Verlauf bleiben erhalten.',
  delete:'Nur bei noch nie aktivierten Regeln möglich. Diese Löschung lässt sich nicht rückgängig machen.',
  trash:'Dieser Eintrag wird in den Papierkorb verschoben.'}
 const filtered=computed(()=>rows.value.filter(r=>(!filter.value.length||filter.value.includes(state[r.kind]))&&
-  [r.name,r.key,r.file].join(' ').toLowerCase().includes(q.value.toLowerCase()))
+  [r.name,r.key,r.file,...(r.keys||[])].join(' ').toLowerCase().includes(q.value.toLowerCase()))
   .sort((a,b)=>String(a[sort.value]).localeCompare(String(b[sort.value]),'de',{numeric:true})*(reverse.value?-1:1)))
 function order(k:string){reverse.value=k===sort.value&&!reverse.value;sort.value=k}
 function creation(clone=false,wizard=false){
@@ -85,6 +95,7 @@ onMounted(()=>run(async()=>{
       <div class="actions">
         <button title="Aktualisieren" :disabled="busy" @click="run(list)"><Icon name="refresh"/></button>
         <button @click="run(async()=>{integrity=await request('ruleIntegrity');modal='integrity'})">Integrität prüfen</button>
+        <button @click="run(async()=>{merge=await request('ruleMergePreview');modal='merge'})">Regelpaare prüfen</button>
         <button @click="creation(false,true)">Geführter Modus</button>
         <button class="primary" @click="creation()"><Icon name="plus"/> Neuer Assay</button>
       </div>
@@ -103,6 +114,7 @@ onMounted(()=>run(async()=>{
           <button class="link" @click="order(String(k))">{{label}} {{sort===k?(reverse?'↓':'↑'):''}}</button></th><th>Aktionen</th></tr></thead>
         <tbody><tr v-for="r in filtered" :key="r.id" @contextmenu.prevent="manage(r)" @dblclick="editor(r)">
           <td><button class="link" @click="editor(r)">{{r.name||r.file}}</button>
+            <small v-if="r.keys?.length>1">{{r.keys.join(' · ')}}</small>
             <small v-if="!r.valid">{{r.error||'Bitte prüfen'}}</small></td>
           <td><span :class="['chip',r.kind]">{{state[r.kind]}}</span></td><td>{{r.fields}}</td>
           <td><div class="actions"><button v-if="r.kind!=='trash'" @click="editor(r)">{{['draft','active'].includes(r.kind)?'Bearbeiten':'Als Entwurf'}}</button>
@@ -130,8 +142,17 @@ onMounted(()=>run(async()=>{
         </div>
       </template>
       <template v-else-if="modal==='details'">
-        <h3>{{row.name}}</h3><p>{{row.file}} · Kennung {{row.key}} · {{row.fields}} Felder</p>
+        <h3>{{row.name}}</h3><p>{{row.file}} · Kennungen {{row.keys?.join(', ')||row.key}} · {{row.fields}} Felder</p>
         <p>{{row.modified}} {{row.error}}</p><code>{{row.sha}}</code>
+      </template>
+      <template v-else-if="modal==='merge'">
+        <p v-if="!merge.pairs.length">Keine getrennten Standardpaare vorhanden.</p>
+        <p v-for="pair in merge.pairs" :key="pair.primary"><b>{{pair.name}}</b> · {{pair.primary}} + {{pair.secondary}}
+          <small>{{pair.reason?'Bleibt getrennt: '+pair.reason:'Identische Regel · wird zusammengeführt'}}</small></p>
+        <template v-if="merge.pairs.some((p:any)=>!p.reason)">
+          <p>Der aktuelle Regelbestand wird zuerst gesichert. Ergebnisse und Statistik bleiben je Kennung getrennt.</p>
+          <div class="ruleLine"><button @click="modal=''">Abbrechen</button><button class="primary" @click="mergeRules">Sichern und zusammenführen</button></div>
+        </template>
       </template>
       <template v-else-if="modal==='integrity'">
         <h3>{{Object.values(integrity).every(v=>!(v as any).length)?'Keine Auffälligkeiten':'Katalog prüfen'}}</h3>
@@ -149,6 +170,7 @@ onMounted(()=>run(async()=>{
       </div>
       <template v-else>
         <h3>{{row.name}} · {{row.file}}</h3><p>{{explanations[modal]}}</p>
+        <p v-if="row.keys?.length>1">Gilt für alle Kennungen: {{row.keys.join(', ')}}</p>
         <div class="ruleLine"><button @click="modal=''">Abbrechen</button><button class="danger" @click="confirm">{{titles[modal]}}</button></div>
       </template>
     </RuleDialog>

@@ -19,6 +19,11 @@ def validate_rules_integrity(rules_dir: str, index_path: str) -> Dict[str, Any]:
     if not isinstance(assays, list):
         raise RulesIntegrityError("index.assays must be a list")
 
+    from src.assaycandidate.api import assay_bindings
+    try:
+        assay_bindings(idx)
+    except ValueError as exc:
+        raise RulesIntegrityError(str(exc)) from exc
     mapped_files: Dict[str, str] = {}
     for row in assays:
         if not isinstance(row, dict):

@@ -24,16 +24,30 @@ def _report_title(line: str, name: str) -> bool:
     return line.startswith(name) and bool(tail[:1].isspace() and _STATUS.fullmatch(tail.strip()))
 
 
+def _wrapped_report_title(first: str, second: str, name: str) -> bool:
+    """The validation status can sit beside either part of a wrapped title."""
+    if not first or not second:
+        return False
+    # Both lines must supply part of the exact .asy name. Only one status is allowed.
+    if name.endswith(" " + second):
+        return _report_title(first, name[:-(len(second) + 1)])
+    if name.startswith(first + " "):
+        return _report_title(second, name[len(first) + 1:])
+    return False
+
+
 def _report_head(lines: list[str], test_line: int, name: str) -> tuple[str, ...]:
     """A complete local measurement header, not a caption in a chart or results table."""
     if test_line < 3:
         return ()
     title, plate, operator = lines[test_line - 3:test_line]
-    if (_report_title(title, name) and _PLATE_TIME.fullmatch(plate)
-            and _OPERATOR_DATE.fullmatch(operator)):
-        # Besides identity (plate/date/time), contradictory operator or validation status
-        # must not be swallowed. Compare the original three normalized lines unchanged.
+    if not (_PLATE_TIME.fullmatch(plate) and _OPERATOR_DATE.fullmatch(operator)):
+        return ()
+    # Keep the original lines for exact comparisons and immutable text offsets.
+    if _report_title(title, name):
         return title, plate, operator
+    if test_line >= 4 and _wrapped_report_title(lines[test_line - 4], title, name):
+        return lines[test_line - 4], title, plate, operator
     return ()
 
 
@@ -78,18 +92,23 @@ def split_assay_sections(norm_text: str, *, known_keys: Iterable[str] = (),
             raise ContentSplitError("content_split_failed: assay_header_ambiguous")
         signature = _report_head(lines, end, test["name"])
         if signature:
-            if any(_report_head(lines, pos + 3, test["name"])
-                   for pos in range(previous_test + 1, end - 3)):
+            title_start = end - len(signature)
+            if len(signature) > 3 and any(i in page_heads for i in range(title_start + 1, end + 1)):
+                # Never assemble a wrapped measurement header across physical pages.
+                raise ContentSplitError("content_split_failed: assay_header_ambiguous")
+            if any(_report_head(lines, candidate_end, test["name"])
+                   for candidate_end in range(previous_test + 4, end)):
                 # A graph caption can repeat the name. An earlier title with its own
                 # plate/time/operator/date is measurement evidence, not a caption.
                 raise ContentSplitError("content_split_failed: assay_header_ambiguous")
             if corroborating and not (len(corroborating) == 1 and (
-                    corroborating[0]["start"] == end - 4 or
-                    (corroborating[0]["start"] == end - 5 and lines[end - 4].strip() == corroborating[0]["raw_key"]))):
+                    corroborating[0]["start"] == title_start - 1 or
+                    (corroborating[0]["start"] == title_start - 2
+                     and lines[title_start - 1].strip() == corroborating[0]["raw_key"]))):
                 raise ContentSplitError("content_split_failed: assay_header_ambiguous")
             # Adjacent metadata identifies the true title even if an earlier graph
             # caption repeats the assay name between the two Test lines.
-            titles = [end - 3]
+            titles = [title_start]
         else:
             titles = [index for index in range(previous_test + 1, end)
                       if _report_title(lines[index].strip(), test["name"])]

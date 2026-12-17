@@ -15,7 +15,10 @@
     },
     {
       "assay_key": "(42d4)",
-      "ruleset_file": "Anti-Centromeres IgG.json"
+      "ruleset_file": "Anti-Centromeres IgG.json",
+      "additional_assay_keys": [
+        "(e9f6)"
+      ]
     },
     {
       "assay_key": "(3ccc)",
@@ -23,7 +26,10 @@
     },
     {
       "assay_key": "(1c9e)",
-      "ruleset_file": "ANA Screen IgG.json"
+      "ruleset_file": "ANA Screen IgG.json",
+      "additional_assay_keys": [
+        "(78ed)"
+      ]
     },
     {
       "assay_key": "(4348)",
@@ -35,7 +41,10 @@
     },
     {
       "assay_key": "(0437)",
-      "ruleset_file": "Anti-DFS70 IgG.json"
+      "ruleset_file": "Anti-DFS70 IgG.json",
+      "additional_assay_keys": [
+        "(1c39)"
+      ]
     },
     {
       "assay_key": "(5f03)",
@@ -52,18 +61,6 @@
     {
       "assay_key": "(8750)",
       "ruleset_file": "Anti-ENA PoolPlus IgG.json"
-    },
-    {
-      "assay_key": "(e9f6)",
-      "ruleset_file": "Anti-Centromeres IgG (e9f6).json"
-    },
-    {
-      "assay_key": "(78ed)",
-      "ruleset_file": "ANA Screen IgG (78ed).json"
-    },
-    {
-      "assay_key": "(1c39)",
-      "ruleset_file": "Anti-DFS70 IgG (1c39).json"
     },
     {
       "assay_key": "(0767)",
@@ -95,11 +92,10 @@
     },
     {
       "assay_key": "(0753)",
-      "ruleset_file": "Anti-ENA ProfilePlus 1 IgG.json"
-    },
-    {
-      "assay_key": "(2d71)",
-      "ruleset_file": "Anti-ENA ProfilePlus 1 IgG (2d71).json"
+      "ruleset_file": "Anti-ENA ProfilePlus 1 IgG.json",
+      "additional_assay_keys": [
+        "(2d71)"
+      ]
     }
   ]
 }
