@@ -71,7 +71,7 @@ class Draft:
                 elif action == "ruleDuplicate":
                     rules.duplicate_field(path, key, args["newKey"])
                 elif action == "ruleMove":
-                    rules.move_field(path, key, args["direction"])
+                    rules.move_field(path, key, args["direction"], target_index=args.get("targetIndex"))
                 elif action == "ruleMeta":
                     rules.update_draft_meta(path, assay_key=self.key, assay_name=args["name"],
                         lot_regex=args["lot"], excel_filename_template=args["filename"],
@@ -83,6 +83,10 @@ class Draft:
             self.undo = [*self.undo[-39:], self.data]
             self.redo.clear()
         self._refresh()
+        if action == "ruleMove":
+            # Only order changed. The displayed PDF, hit geometry and unsaved form stay in the editor.
+            return {"ticket": self.ticket, "undo": bool(self.undo), "redo": bool(self.redo),
+                    "order": [field["key"] for field in self.data["extract_rules"]["fields"]]}
         return self.present("Entwurf gespeichert.")
 
     def test_draft(self):

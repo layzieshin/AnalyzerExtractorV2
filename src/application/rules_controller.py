@@ -150,6 +150,12 @@ class RuleSuiteController:
             page = render_pdf_page("", str(snapshot), page_index=page_index, zoom=zoom, **extra)
         return {"source_path": str(path), "source_sha256": source_hash, "page": page}
 
+    def verify_rule_pdf_source(self, pdf_path: str, *, expected_sha256: str) -> None:
+        """A cached editor preview is usable only for the exact originally selected bytes."""
+        from .errors import PdfPreviewError
+        if self._rule_pdf_source(pdf_path)[2] != expected_sha256:
+            raise PdfPreviewError("Die PDF wurde geändert. Bitte erneut laden und prüfen.")
+
     @staticmethod
     def _rule_pdf_source(pdf_path: str) -> tuple[Path, bytes, str]:
         from .pdf_preview import MAX_PDF_BYTES
@@ -684,9 +690,11 @@ class RuleSuiteController:
         return duplicate_field(draft_path, source_key, new_key, return_receipt=return_receipt)
 
     def move_field(
-        self, draft_path: str, field_key: str, direction: str, *, return_receipt: bool = False
+        self, draft_path: str, field_key: str, direction: str, *, target_index: int | None = None,
+        return_receipt: bool = False,
     ) -> str | dict[str, Any]:
-        return move_field(draft_path, field_key, direction, return_receipt=return_receipt)
+        return move_field(draft_path, field_key, direction, target_index=target_index,
+                          return_receipt=return_receipt)
 
     def update_field(
         self,

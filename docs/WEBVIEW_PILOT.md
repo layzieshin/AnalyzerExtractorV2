@@ -1,4 +1,4 @@
-# WebView2 · Windows-Paket 2.6.1
+# WebView2 · Windows-Paket 2.6.2
 
 Das Windows-Release umfasst alle acht Bereiche einschließlich Statistik, Diagnose und Monatsarchiv.
 Der Quellstart und der klassische Build bleiben standardmäßig bei Tk. Ein mit
@@ -18,9 +18,27 @@ Kein lokaler HTTP-Server. Keine neue Anmeldung außerhalb des gewählten Testbes
 3. Danach über das Startmenü öffnen. Für ein Update das neue Setup ausführen,
    denselben Datenordner beibehalten. Die Deinstallation löscht diesen Bestand nicht.
 
-**Update auf 2.6.1:** Ist nach dem Wechsel von 2.5.3 auf 2.6.0 die Meldung
+**Update auf 2.6.2:** Alle Analyzer-Instanzen schließen, auch an anderen
+Arbeitsplätzen mit gemeinsamem Regelordner. Setup starten und den bisherigen
+Datenordner beibehalten. Kein ZIP über die Installation entpacken.
+Vor der Installation wird der gesamte vorhandene Inhalt von `rules` inklusive
+Katalog, Entwürfen, Historie, inaktiven Regeln und Papierkorb unter
+`storage/Regelsicherungen/<Zeitstempel>_v<Vorgänger>/rules` gesichert.
+`manifest.json` enthält die SHA-256-Prüfsummen (Verzeichnisse mit / und null).
+Bei einer Erstübernahme ohne Versionsinformation steht im Namen „Bestand“.
+Leere neue Bestände benötigen keine Sicherung.
+
+Bei Änderungen während der Sicherung, Sperrdateien, umgeleiteten Regelpfaden
+oder Schreibfehlern bricht das Setup ab. Verzeichnisse mit Endung `.partial`
+sind **keine** fertigen Sicherungen. Frühere Sicherungen bleiben erhalten.
+Zur Wiederherstellung alle Instanzen schließen, den aktuellen Regelordner
+separat sichern, dann den vollständigen geprüften Sicherungsordner `rules`
+anstelle des bisherigen Ordners einsetzen und die Integrität in der RuleSuite
+prüfen. Die Regelsicherung ersetzt kein Backup der Ergebnisdatenbank.
+
+**Ältere Updates:** Ist nach dem Wechsel von 2.5.3 auf 2.6.0 die Meldung
 „WebView-Client unvollständig“ erschienen, die Anwendung schließen und das
-Setup von 2.6.1 über die bestehende Installation ausführen. Dasselbe Datenverzeichnis
+Setup von 2.6.2 über die bestehende Installation ausführen. Dasselbe Datenverzeichnis
 auswählen. Die vorherige Deinstallation ist nicht erforderlich. Veraltete
 WebView-Dateien werden nur bei bestätigter Herkunft und passender Prüfsumme
 entfernt. Unbekannte Dateien im Clientordner blockieren das Update; keine
@@ -137,8 +155,18 @@ eine Notiz in die aktuelle Prüfung, Escape und Schließen verwerfen den Entwurf
   zeigt nur eindeutig zuordenbare Treffer. Im Text kann eine Auswahl als
   Vorschlag für den Regex-Baukasten dienen.
 - Rechts bearbeiten, den Ausdruck testen und die Änderung anwenden. Im geführten
-  Modus übernimmt „Übernehmen & weiter“ das Feld. Der Baukasten öffnet sich über
-  dem Editor; auch bei 800 × 600 bleiben seine Eingaben zusammen sichtbar.
+  Modus übernimmt „Übernehmen & weiter“ das Feld. Am Griff links ein Feld auf
+  die gewünschte Position ziehen oder die Pfeile verwenden. Ein Ziehen ist ein
+  einziger Schritt: Die Reihenfolge wird sofort gespeichert und lässt sich mit einem Klick zurücksetzen.
+- Der Regex-Baukasten ist ein eigenes verschiebbares Windows-Fenster, auch auf
+  einem zweiten Bildschirm. Der Editor bleibt bis zum Schließen gesperrt.
+  X und Esc merken den Zwischenstand pro Feld. „Abbrechen“ verwirft ihn,
+  „Ins Feld übernehmen“ setzt den Ausdruck im Formular. Bei einer neuen Markierung
+  ersetzt erst „Auswahl verwenden“ vorhandene Eingaben. Die Baukasten-Eingaben
+  werden beim Verlassen des Editors gelöscht und nicht in die Regeln geschrieben.
+- Die PDF-Vorschau bereitet die nächste Seite im Hintergrund vor. Bereits geladene
+  Seiten verwendet sie nur bei unveränderter PDF erneut. Der Speicher ist auf vier
+  Seiten und 24 MiB codierte Bilddaten pro geöffnetem Dokument begrenzt.
 - „Regel prüfen“ testet die gewählte PDF und sucht selbstständig einen zweiten
   Bericht. Eine fehlgeschlagene Zweitprüfung sperrt die Aktivierung. Fehlt
   ein zweiter geeigneter Bericht, zeigt die RuleSuite eine Warnung, keinen

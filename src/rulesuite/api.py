@@ -192,9 +192,11 @@ def duplicate_field(
 
 
 def move_field(
-    draft_path: str, field_key: str, direction: str, *, return_receipt: bool = False
+    draft_path: str, field_key: str, direction: str, *, target_index: int | None = None,
+    return_receipt: bool = False,
 ) -> str | Dict[str, Any]:
-    result = RuleSuite().move_field(draft_path, field_key, direction, return_receipt=return_receipt)
+    result = RuleSuite().move_field(draft_path, field_key, direction, target_index=target_index,
+                                    return_receipt=return_receipt)
     return result if return_receipt else str(result)
 
 

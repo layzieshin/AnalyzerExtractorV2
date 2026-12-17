@@ -234,6 +234,23 @@ def test_field_ops_sync_column_mapping_and_dedupe(tmp_path: Path) -> None:
     assert keys2.index("test_copy") < keys2.index("date")
 
 
+def test_direct_field_move_only_changes_order_and_rejects_bad_positions(tmp_path):
+    from src.rulesuite.api import RuleSuiteError
+
+    draft = create_draft(str(_setup_project(tmp_path)), "(1111)")
+    duplicate_field(draft, "test", "copy")
+    before = load_draft(draft)
+    fields = before["extract_rules"]["fields"]
+    first = fields[0]["key"]
+    move_field(draft, first, "to", target_index=len(fields)-1)
+    fields.append(fields.pop(0))
+    assert load_draft(draft) == before
+    for bad in (None, -1, True, 0.1, "1", len(fields)):
+        with pytest.raises(RuleSuiteError, match="invalid_move_target"):
+            move_field(draft, first, "to", target_index=bad)
+        assert load_draft(draft) == before
+
+
 def test_add_field_adds_default_column_mapping(tmp_path: Path) -> None:
     root = _setup_project(tmp_path)
     draft = create_blank_draft(str(root), "(9000)", "Test Assay")

@@ -26,6 +26,29 @@ def _check(condition: bool, message: str) -> None:
         raise RuntimeError(f"[setup] {message}")
 
 
+def _check_backup(data: Path, before: dict[str, str], added: dict[str, str] | None = None,
+                  *, previous: str = "") -> dict[str, str]:
+    """Only the verified new snapshot and explicitly approved repairs may appear."""
+    after = _hashes(data)
+    prefix = "storage/Regelsicherungen/"
+    fresh = {p[len(prefix):].split("/")[0] for p in after.keys() - before.keys() if p.startswith(prefix)}
+    _check(len(fresh) == 1, "expected exactly one new backup")
+    name = fresh.pop()
+    folder = data / prefix / name
+    _check(not name.endswith(".partial") and (folder / "manifest.json").is_file(), "incomplete backup")
+    report = json.loads((folder / "manifest.json").read_text(encoding="utf-8-sig"))
+    if previous:
+        _check(report["from"] == previous and f"_v{previous}" in name, "wrong predecessor")
+    expected = {p[6:]: h for p, h in before.items() if p.startswith("rules/")}
+    _check(expected and _hashes(folder / "rules") == expected, "backup does not restore original rules")
+    inventory = {p.relative_to(folder / "rules").as_posix() + "/": None
+                 for p in (folder / "rules").rglob("*") if p.is_dir()}
+    _check(report["sha256"] == {**expected, **inventory}, "backup manifest mismatch")
+    _check({p: h for p, h in after.items() if not p.startswith(prefix + name + "/")}
+           == {**before, **(added or {})}, "unexpected change outside new backup")
+    return after
+
+
 def _environment() -> dict[str, str]:
     return {k: v for k, v in os.environ.items() if not k.startswith("ARE_")}
 
@@ -91,7 +114,7 @@ def _check_data_roots(installer: Path, program: Path, source: Path, test: Path, 
     _install(installer, program, None, reject="Regeln nicht geändert.")
     _check(_hashes(other) == before, "unconfirmed repair modified files")
     _install(installer, program, None, confirm=True)
-    _check(_hashes(other) == {**before, f"rules/{first}": expected[first]}, "repair was not additive")
+    _check_backup(other, before, {f"rules/{first}": expected[first]})
     print("[setup] repair of a missing standard rule only after confirmation", flush=True)
 
     # Keep an intentionally reduced catalog. Nothing may be added, even if repair is enabled.
@@ -101,9 +124,9 @@ def _check_data_roots(installer: Path, program: Path, source: Path, test: Path, 
     index["assays"] = index["assays"][1:2]
     (custom / "index.json").write_text(json.dumps(index), encoding="utf-8")
     shutil.copyfile(rules / second, custom / second)
-    before = _hashes(custom)
+    before = _hashes(custom.parent)
     _install(installer, program, custom.parent, confirm=True)
-    _check(_hashes(custom) == before, "custom catalog was expanded")
+    _check_backup(custom.parent, before)
     print("[setup] intentionally reduced catalog preserved", flush=True)
 
     (rules / "index.json").rename(rules / "saved-index.txt")
@@ -112,8 +135,7 @@ def _check_data_roots(installer: Path, program: Path, source: Path, test: Path, 
     _install(installer, program, other, reject="Regeln nicht geändert.")
     _check(_hashes(other) == before and marker.read_bytes() == previous, "declined repair redirected data")
     _install(installer, program, other, confirm=True)
-    _check(_hashes(other) == {**before, "rules/index.json": expected["index.json"]},
-           "missing catalog repair overwrote existing files")
+    _check_backup(other, before, {"rules/index.json": expected["index.json"]})
     print("[setup] missing index recovered without replacing edited rules", flush=True)
 
     _install(installer, program, test / "New")
@@ -151,9 +173,32 @@ def _qualify(setup: Path, source: Path, test: Path, *, registered: bool) -> None
         path = data / item
         path.parent.mkdir(exist_ok=True, parents=True)
         path.write_bytes(b"test sentinel")
+    for subdir in ("drafts", "history", "inactive", "trash"):
+        (rules / subdir).mkdir(exist_ok=True)
+        (rules / subdir / "Prüfung.json").write_bytes(b"synthetic rule")
+    (rules / "drafts/.editing.lock").write_bytes(b"in use")
+    old = _hashes(data)
+    binaries = _hashes(program)
+    _install(installer, program, None, reject="Regelsicherung fehlgeschlagen.")
+    _check(_hashes(data) == old and _hashes(program) == binaries, "locked update wrote files")
+    (rules / "drafts/.editing.lock").rename(test / "released-lock")
+    unavailable = test / "temporarily-offline"
+    rules.rename(unavailable)
+    old = _hashes(data)
+    _install(installer, program, None, reject="Regelsicherung fehlgeschlagen.")
+    _check(_hashes(data) == old and not rules.exists() and _hashes(program) == binaries,
+           "missing rule root was silently recreated")
+    unavailable.rename(rules)
+    blocked = test / "blocked"
+    shutil.copytree(rules, blocked / "rules")
+    (blocked / "storage").write_bytes(b"blocked backup path")
+    old = _hashes(blocked)
+    _install(installer, program, blocked, reject="Regelsicherung fehlgeschlagen.")
+    _check(_hashes(blocked) == old and _hashes(program) == binaries, "backup failure changed installation")
+    print("[setup] busy, unavailable and unwritable rules refused before installation", flush=True)
     old = _hashes(data)
     _install(installer, program, None)
-    _check(_hashes(data) == old, "update modified user files")
+    old = _check_backup(data, old, previous=_installed_version(source))
     _probe(program, data, source)
     print("[setup] update preserved the selected data root and all user bytes", flush=True)
     if registered:
@@ -165,10 +210,11 @@ def _qualify(setup: Path, source: Path, test: Path, *, registered: bool) -> None
         print("[setup] uninstall preserved user files", flush=True)
 
 def _previous_setups() -> dict[str, Path]:
-    """Use only the two pinned, published installers on the disposable Windows runner."""
+    """Use only pinned, published installers on the disposable Windows runner."""
     pins = {
         "2.5.3": "f2b94281a7a4d7402a7d3abdbe15414305dbd662a376a1252e9bc3be855dcf45",
         "2.6.0": "da08807be5cb3eb29435ef8658337c8a6660ce34e2962f65db4307519a500bdc",
+        "2.6.1": "885647efc3137892942a779cc1e9349d8412131af90120fd7b6b1d9b5c666eb1",
     }
     directory = Path(os.environ["ARE_UPGRADE_SETUPS"])
     installers = {}
@@ -186,7 +232,7 @@ def _installed_version(program: Path) -> str:
 
 def _qualify_upgrades(setup: Path, source: Path, test: Path, previous: dict[str, Path], *, registered: bool):
     target = _installed_version(source)
-    for chain in (("2.5.3",), ("2.5.3", "2.6.0")):
+    for chain in (("2.6.1",), ("2.5.3",), ("2.5.3", "2.6.0")):
         folder = test / ("upgrade-" + "-".join(chain))
         folder.mkdir()
         program, data = folder / "App", folder / "Existing Data"
@@ -199,6 +245,14 @@ def _qualify_upgrades(setup: Path, source: Path, test: Path, previous: dict[str,
         (data / "storage/user.sqlite").write_bytes(b"synthetic data sentinel")
         with (data / "rules/Anti-MPO IgG.json").open("ab") as stream:
             stream.write(b"  ")
+        if chain == ("2.6.1",):
+            catalog = data / "rules/index.json"
+            payload = json.loads(catalog.read_bytes())
+            payload["assays"].pop()
+            catalog.write_text(json.dumps(payload), encoding="utf-8")
+            drafts = data / "rules/drafts"
+            drafts.mkdir(exist_ok=True)
+            (drafts / "unpublished.draft.json").write_bytes(b"{}")
         original = _hashes(data)
         if len(chain) == 1:
             # Unknown or modified assets must refuse the update before any writes.
@@ -218,7 +272,7 @@ def _qualify_upgrades(setup: Path, source: Path, test: Path, previous: dict[str,
         _check(_installed_version(program) == target, "update version mismatch")
         _check(not any(p.exists() for p in stale) and not list(program.glob("are-upgrade-*")),
                "retired client assets remain")
-        _check(_hashes(data) == original, "cross-version update modified user data")
+        original = _check_backup(data, original, previous=chain[-1])
         _probe(program, data, source)
         if registered:
             uninstaller, = program.glob("unins*.exe")

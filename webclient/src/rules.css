@@ -41,7 +41,11 @@
 .fieldPanel>.ruleLine{padding:0 var(--pad) 10px}
 .fieldScroll{flex:1;overflow:auto;scrollbar-width:thin;padding:0 6px}
 .fieldItem{display:flex;border-radius:6px;border-left:3px solid transparent;align-items:center;padding:1px 5px}
-.fieldItem button{display:grid;justify-items:start;text-align:left;width:100%;grid-template-columns:minmax(0,1fr);background:none;border:none;padding:7px;gap:3px}
+.fieldItem .grip{cursor:grab;color:#607b8b;padding:6px 3px;user-select:none;flex:none}
+.fieldItem.dragging{opacity:.55}
+.fieldItem.before{box-shadow:inset 0 2px var(--teal)}
+.fieldItem.after{box-shadow:inset 0 -2px var(--teal)}
+.fieldItem button{min-width:0;display:grid;justify-items:start;text-align:left;width:100%;grid-template-columns:minmax(0,1fr);background:none;border:none;padding:7px;gap:3px}
 .fieldItem button>*{max-width:100%}
 .fieldItem.selected{background:#e2f4f2;color:#126767;border-color:var(--teal)}
 .fieldTools{display:grid;grid-template-columns:1fr 1fr 2fr;gap:6px;padding:10px;border-top:1px solid var(--line)}
@@ -88,7 +92,8 @@
 .ruleDialog table{margin-top:14px;border-collapse:collapse;table-layout:fixed;width:100%;text-align:left;background:white}
 .ruleDialog th,.ruleDialog td{padding:7px;border-bottom:1px solid var(--line)}
 .libRow{display:grid;grid-template-columns:32% auto;align-items:start;gap:16px;margin-bottom:10px}
-.ruleDialog.builder{width:min(1060px,97vw);max-height:97dvh}
+.ruleDialog.builder{width:100vw;max-width:none;height:100dvh;max-height:none;box-shadow:none;border-radius:0}
+.builder .inner{flex:1;align-content:space-evenly}
 .builder .inner{display:grid;gap:var(--gap);overflow:hidden}
 .builder section h3{margin:0 0 8px;color:#186d70}
 .buildRow{display:grid;align-items:end;gap:12px}

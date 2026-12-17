@@ -254,9 +254,13 @@ class RuleSuite:
         field_key: str,
         direction: str,
         *,
+        target_index: int | None = None,
         return_receipt: bool = False,
     ) -> Path | Dict[str, Any]:
-        if direction not in {"up", "down"}:
+        if direction == "to":
+            if type(target_index) is not int:
+                raise RuleSuiteError("invalid_move_target")
+        elif direction not in {"up", "down"} or target_index is not None:
             raise RuleSuiteError("direction must be 'up' or 'down'")
         path = Path(draft_path)
 
@@ -265,12 +269,14 @@ class RuleSuite:
             idx = next((i for i, f in enumerate(fields) if str(f.get("key", "")).strip() == field_key), -1)
             if idx < 0:
                 raise RuleSuiteError(f"field_not_found: {field_key}")
-            if direction == "up":
-                if idx == 0:
-                    return
-                fields[idx - 1], fields[idx] = fields[idx], fields[idx - 1]
-            elif idx < len(fields) - 1:
-                fields[idx + 1], fields[idx] = fields[idx], fields[idx + 1]
+            if target_index is not None:
+                if not 0 <= target_index < len(fields):
+                    raise RuleSuiteError("invalid_move_target")
+                dest = target_index
+            else:
+                dest = max(0, idx-1) if direction == "up" else min(len(fields)-1, idx+1)
+            if dest != idx:
+                fields.insert(dest, fields.pop(idx))
 
         receipt = _locked_draft_mutation(
             path,

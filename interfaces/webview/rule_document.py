@@ -1,6 +1,10 @@
 """Display the strict RuleSuite block and its capture spans, never a generic file reader."""
 import re
+from collections import OrderedDict
+from threading import Lock, Thread
 from pathlib import Path
+
+from src.application.api import PdfPreviewError
 
 from .review import RequestError, _png
 
@@ -14,11 +18,67 @@ class RuleDocument:
         self.digest = source["source_sha256"]
         self.text = source["assay_block"]
         self.file = Path(path).name
+        self._pages = OrderedDict()
+        self._lock = Lock()
+        self._worker = self._loading = None
 
-    def page(self, index, spans=None):
+    # Cache only encoded images, never search results or field positions.
+    # This object is scoped to one selected PDF and one editor.
+    def _remember(self, image):
+        index = image["number"]
+        with self._lock:
+            self._pages[index] = image
+            self._pages.move_to_end(index)
+            while len(self._pages) > 4 or sum(len(p["src"]) for p in self._pages.values()) > 24 * 1024 * 1024:
+                self._pages.popitem(last=False)
+
+    def _render(self, index, spans=None):
         page = self.rules.render_rule_pdf_page(self.path, expected_sha256=self.digest,
             page_index=index, zoom=2, authoring_block=self.text, spans=spans)["page"]
-        return {"page": _png(page), "hits": (page.review or {}).get("hits", {})}
+        image = _png(page)
+        self._remember(image)
+        return image, (page.review or {}).get("hits", {})
+
+    def _ahead(self, index):
+        try:
+            self._render(index)
+        except (PdfPreviewError, OSError, ValueError, RuntimeError):
+            # Speculation is optional. A real request must retry through the verified renderer.
+            pass
+
+    def _prepare_next(self, image):
+        target = image["number"] + 1
+        if target >= image["count"]:
+            return
+        with self._lock:
+            if target in self._pages or (self._worker and self._worker.is_alive()):
+                return
+            self._loading = target
+            # Finish bounded rendering before multiprocessing's exit hook touches the
+            # same process handle. A daemon thread could race its own process.close().
+            self._worker = Thread(target=self._ahead, args=(target,), daemon=False, name="rule-pdf-next")
+            self._worker.start()
+
+    def page(self, index, spans=None):
+        if type(index) is not int or index < 0:
+            raise RequestError("Ungültige PDF-Seite.")
+        image = None
+        hits = {}
+        if spans is None:
+            if self._loading == index and self._worker:
+                self._worker.join(timeout=9)
+                if self._worker.is_alive():
+                    raise PdfPreviewError("Die PDF-Vorschau hat das Zeitlimit überschritten.")
+            with self._lock:
+                image = self._pages.get(index)
+                if image is not None:
+                    self._pages.move_to_end(index)
+        if image is None:
+            image, hits = self._render(index, spans)
+        else:
+            self.rules.verify_rule_pdf_source(self.path, expected_sha256=self.digest)
+        self._prepare_next(image)
+        return {"page": image, "hits": hits}
 
     def show(self, path, group=1):
         rows = self.rules.locate_fields(path, self.text, group=group)["results"] if self.text else []

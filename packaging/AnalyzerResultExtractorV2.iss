@@ -73,6 +73,7 @@ type
 var
   OldAssets: array of TPreviousAsset;
   Completed: Boolean;
+  ExistingRoot: String;
   DataPage: TInputDirWizardPage;
   Fresh, Repair: Boolean;
   StandardRules: TArrayOfString;
@@ -141,6 +142,7 @@ begin
     if not LoadStringsFromFile(Marker, Existing) or (GetArrayLength(Existing) <> 1) then
       RaiseException('Der bisherige Datenordner konnte nicht ermittelt werden.');
     DefaultRoot := Existing[0];
+    ExistingRoot := RemoveBackslashUnlessRoot(Trim(DefaultRoot));
   end;
   if GetEnv('ARE_HOME') <> '' then begin
     DataPage.Values[0] := GetEnv('ARE_HOME');
@@ -292,6 +294,156 @@ begin
   end;
 end;
 
+// The backup is deliberately outside rules. No [Files] entry or uninstaller owns it.
+function SourceVersion(const AppDir: String): String;
+var
+  Lines: TArrayOfString;
+  Line: String;
+  I, J: Integer;
+begin
+  Result := 'Bestand';
+  if not LoadStringsFromFile(AppDir + '\build-info.json', Lines) then exit;
+  for I := 0 to GetArrayLength(Lines) - 1 do begin
+    Line := Lines[I];
+    if Pos('  "version": "', Line) <> 1 then continue;
+    Delete(Line, 1, Length('  "version": "'));
+    J := Pos('"', Line);
+    if (J < 2) or (J > 32) then exit;
+    Line := Copy(Line, 1, J - 1);
+    for J := 1 to Length(Line) do
+      if Pos(Copy(Line, J, 1), '0123456789.') = 0 then exit;
+    Result := Line;
+    exit;
+  end;
+end;
+
+procedure ScanRules(const Source, Dest, Relative: String; Entries: TStringList);
+var
+  Item: TFindRec;
+  Rel, Path, Target, JsonPath, Hash: String;
+begin
+  if not FindFirst(Source + Relative + '*', Item) then
+    RaiseException('Regelverzeichnis nicht lesbar: ' + Source + Relative);
+  try
+    repeat
+      if (Item.Name = '.') or (Item.Name = '..') then continue;
+      Rel := Relative + Item.Name;
+      Path := Source + Rel;
+      Target := Dest + Rel;
+      if (Item.Attributes and $400) <> 0 then
+        RaiseException('Umgeleiteter Regelpfad: ' + Rel);
+      if CompareText(ExtractFileExt(Item.Name), '.lock') = 0 then
+        RaiseException('Regeln werden bearbeitet. Analyzer auf allen Geräten schließen: ' + Rel);
+      JsonPath := Rel;
+      StringChangeEx(JsonPath, '\', '/', True);
+      if (Item.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0 then begin
+        if (Dest <> '') and not CreateDir(Target) then
+          RaiseException('Ordner nicht kopierbar: ' + Rel);
+        Entries.Add('"' + JsonPath + '/":null');
+        ScanRules(Source, Dest, Rel + '\', Entries);
+      end else begin
+        Hash := Lowercase(GetSHA256OfFile(Path));
+        if (Dest <> '') and not CopyFile(Path, Target, True) then
+          RaiseException('Datei nicht kopierbar: ' + Rel);
+        Entries.Add('"' + JsonPath + '":"' + Hash + '"');
+      end;
+    until not FindNext(Item);
+  finally
+    FindClose(Item);
+  end;
+end;
+
+function Inventory(const Source, Dest: String): String;
+var
+  Entries: TStringList;
+  I: Integer;
+begin
+  Entries := TStringList.Create;
+  try
+    ScanRules(Source, Dest, '', Entries);
+    Entries.Sort;
+    Result := '';
+    for I := 0 to Entries.Count - 1 do begin
+      if I > 0 then Result := Result + ',';
+      Result := Result + Entries[I];
+    end;
+  finally
+    Entries.Free;
+  end;
+end;
+
+procedure BackupFolder(const Path: String);
+begin
+  if UnsafeLink(Path) or (not DirExists(Path) and not CreateDir(Path)) then
+    RaiseException('Sicherungsordner nicht verfügbar: ' + Path);
+end;
+
+function RulesBeforeSetup(const DataDir: String): String;
+var
+  Source: String;
+begin
+  Source := AddBackslash(DataDir) + 'rules';
+  if UnsafeLink(DataDir) or UnsafeLink(Source) then
+    RaiseException('Umgeleiteter Daten- oder Regelordner.');
+  Result := '';
+  if DirExists(Source) then
+    Result := Inventory(AddBackslash(Source), '')
+  else if CompareText(DataDir, ExistingRoot) = 0 then
+    RaiseException('Bisheriger Regelordner nicht erreichbar. Datenpfad und Zugriffsrechte prüfen.');
+end;
+
+function BackUpRules(const DataDir, AppDir, Expected: String): String;
+var
+  Source, Parent, Stamp, Version, FinalPath, Stage, ManifestPath: String;
+  Lines, Check: TArrayOfString;
+  N: Integer;
+  Step: String;
+begin
+  Result := '';
+  Source := AddBackslash(DataDir) + 'rules\';
+  try
+    Step := 'Dateiliste';
+    if RulesBeforeSetup(DataDir) <> Expected then
+      RaiseException('Regelbestand seit Beginn der Prüfung geändert.');
+    if Expected = '' then exit;
+    Step := 'Ziel';
+    Parent := AddBackslash(DataDir) + 'storage';
+    BackupFolder(Parent);
+    Parent := Parent + '\Regelsicherungen';
+    BackupFolder(Parent);
+    Step := 'Version';
+    Version := SourceVersion(AppDir);
+    Step := 'Zeitstempel';
+    Stamp := Parent + '\' + GetDateTimeString('yyyymmdd_hhnnss', '-', ':') + '_v' + Version;
+    FinalPath := Stamp;
+    N := 0;
+    while DirExists(FinalPath) or DirExists(FinalPath + '.partial') do begin
+      N := N + 1;
+      FinalPath := Stamp + '_' + IntToStr(N);
+    end;
+    Stage := FinalPath + '.partial';
+    Step := 'Kopie';
+    if not CreateDir(Stage) or not CreateDir(Stage + '\rules') then
+      RaiseException('Neuer Sicherungsordner nicht beschreibbar.');
+    if (Inventory(Source, Stage + '\rules\') <> Expected) or
+       (Inventory(Stage + '\rules\', '') <> Expected) then
+      RaiseException('Regelbestand geändert oder Kopie unvollständig.');
+    ManifestPath := Stage + '\manifest.json';
+    Step := 'Manifest';
+    SetArrayLength(Lines, 1);
+    Lines[0] := '{"from":"' + Version + '","to":"{#ProductVersion}","sha256":{' + Expected + '}}';
+    if not SaveStringsToUTF8File(ManifestPath, Lines, True) or
+       not LoadStringsFromFile(ManifestPath, Check) or (GetArrayLength(Check) <> 1) or
+       (Check[0] <> Lines[0]) or (RulesBeforeSetup(DataDir) <> Expected) then
+      RaiseException('Sicherungsnachweis oder Regelbestand hat sich geändert.');
+    if not RenameFile(Stage, FinalPath) then
+      RaiseException('Sicherung konnte nicht abgeschlossen werden.');
+    Log('Regeln gesichert und geprüft: ' + FinalPath);
+  except
+    Result := 'Regelsicherung fehlgeschlagen. Update abgebrochen. ' + Step + ': ' + GetExceptionMessage;
+  end;
+end;
+
 function InspectClient(const Dir, Incoming: String; Assets: Boolean;
   const Lines: TArrayOfString): String;
 var
@@ -390,7 +542,7 @@ end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
-  DataDir, AppDir: String;
+  DataDir, AppDir, OriginalRules: String;
   Lines: TArrayOfString;
 begin
   DataDir := DataRoot('');
@@ -401,6 +553,12 @@ begin
      (Pos(Uppercase(AddBackslash(DataDir)), Uppercase(AddBackslash(AppDir))) = 1) then exit;
   Result := 'Programmordner ist nicht leer. Bitte keine portable Version überschreiben.';
   if HasEntries(AppDir, False) and not FileExists(AppDir + '\are-data.path') then exit;
+  try
+    OriginalRules := RulesBeforeSetup(DataDir);
+  except
+    Result := 'Regelsicherung fehlgeschlagen. Update abgebrochen. ' + GetExceptionMessage;
+    exit;
+  end;
   try
     Result := PlanRules(DataDir);
   except
@@ -417,5 +575,9 @@ begin
   SetArrayLength(Lines, 1);
   Lines[0] := DataDir;
   if not SaveStringsToUTF8File(ExpandConstant('{tmp}\are-data.path'), Lines, False) then
-    Result := 'Datenordner konnte nicht gespeichert werden.';
+    Result := 'Datenordner konnte nicht gespeichert werden.'
+  else begin
+    WizardForm.PreparingLabel.Caption := 'Vorhandene Regeln werden gesichert und geprüft …';
+    Result := BackUpRules(DataDir, AppDir, OriginalRules);
+  end;
 end;

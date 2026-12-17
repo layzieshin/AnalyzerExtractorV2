@@ -133,6 +133,7 @@ def _build_webview(python: str, lib: Path) -> None:
     _run([python, "-B", "-m", "PyInstaller", "--noconfirm", "--onedir", "--console",
           "--icon", str(PROJECT_ROOT / "packaging/analyzer.ico"),
           "--name", HOST_NAME, "--specpath", str(work), "--workpath", str(work),
+          "--paths", str(PROJECT_ROOT / "interfaces" / "webview"),
           "--distpath", str(internal), "--collect-all", "pythonnet", "--collect-all", "clr_loader",
           "--hidden-import", "clr", "--exclude-module", "webview",
           str(PROJECT_ROOT / "interfaces/webview/host.py")], cwd=PROJECT_ROOT)

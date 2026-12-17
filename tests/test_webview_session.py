@@ -28,6 +28,48 @@ def test_no_arbitrary_actions():
         assert "error" in json.loads(session.reply(line))
 
 
+def test_editor_prefetch_rechecks_live_pdf_and_move_skips_render(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+
+    import src.application.pdf_preview as preview
+    from interfaces.webview.authoring import Studio
+    from src.application.api import PdfPreviewError, create_desktop_services
+    from webview_fixture import prepare
+
+    prepare(tmp_path, desktop=True)
+    studio = Studio(create_desktop_services(tmp_path).rules)
+    row = next(r for r in studio.inventory() if r["name"] == "Anti-MPO IgG" and r["kind"] == "active")
+    draft_path = studio.rules.open_active_as_draft(row["key"])["draft_path"]
+    live = tmp_path / "20261216_MPO.pdf"
+    render = Mock(wraps=preview.render_pdf_page)
+    monkeypatch.setattr(preview, "render_pdf_page", render)
+    opened = studio.open(draft_path, str(live))
+    draft = studio.draft
+    document = draft.document
+    assert not document._worker.daemon
+    document._worker.join(timeout=12)
+    assert not document._worker.is_alive()
+    assert [c.kwargs["page_index"] for c in render.call_args_list] == [0, 1]
+    assert document.page(1)["page"]["number"] == 1
+    assert document.page(0)["page"] == opened["document"]["page"]
+    assert document.page(0)["hits"] == {}  # old geometry never reused
+    key = opened["data"]["extract_rules"]["fields"][0]["key"]
+    reply = draft.handle("ruleMove", dict(ticket=opened["ticket"], key=key, direction="to", targetIndex=2), ())
+    assert reply["order"][2] == key and "document" not in reply
+    assert len(draft.undo) == 1 and render.call_count == 2
+    with pytest.raises(RequestError):
+        draft.check(opened["ticket"])
+    with pytest.raises(RequestError):
+        document.page(True)
+    live.write_bytes(b"modified")
+    with pytest.raises(PdfPreviewError, match="geändert"):
+        document.page(1)
+    live.unlink()
+    with pytest.raises(PdfPreviewError):
+        document.page(0)
+    assert render.call_count == 2
+
+
 def test_review_page_return_reuses_exact_png_but_rechecks_verified_source(tmp_path, monkeypatch):
     from types import SimpleNamespace
     from unittest.mock import Mock

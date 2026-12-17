@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import {computed,nextTick,onMounted,onUnmounted,ref,watch} from 'vue'
 import {useTask} from './useTask'
-import type {Request} from './bridge'
+import {resetBuilderWindow,type Request} from './bridge'
+import BuilderWindow from './BuilderWindow.vue'
+import {BuilderSession,type Inputs} from './builderSession'
 import Icon from './Icon.vue'
 import Document from './Document.vue'
 import RuleDialog from './RuleDialog.vue'
@@ -28,7 +30,18 @@ const titles:Record<string,string>={remove:'Feld löschen?',copy:'Feld duplizier
 const call=(action:string,args:object={})=>props.request('rule'+action,{ticket:edit.value.ticket,...args})
 const hit=(key:string)=>doc.value?.rows.find((r:any)=>r.key===key)
 function note(text:string){message.value=text;log.value.unshift(new Date().toLocaleTimeString()+' · '+text)}
+const builders=new BuilderSession()
+function applyBuilder(regex:string,anchor:unknown,input:Inputs){
+  assign(regex,anchor)
+  builders.apply(current.value,input,regex,!dirty.value)
+  selection.value=null
+}
+function discard(){
+  builders.discardField(current.value)
+  selected(current.value)
+}
 function selected(key:string){
+  selection.value=null
   const field=fields.value.find(f=>f.key===key)
   current.value=field?.key||''
   const s=field?.search_from
@@ -64,7 +77,10 @@ function guard(fn:()=>void){
 function exit(){guard(()=>emit('close',false))}
 function select(key:string){
   if(key===current.value&&key)return run(()=>jump(key))
-  guard(()=>{selected(key);run(()=>jump(key))})
+  guard(()=>{
+    if(!key)builders.discardField('')
+    selected(key);run(()=>jump(key))
+  })
 }
 async function jump(key:string){
   await nextTick()
@@ -101,12 +117,58 @@ function pdf(){
 function mutate(action:string,params:object={},key=current.value,advance=false){
   run(async()=>{
     const result=await call(action,{key:current.value,...params})
+    builders.changed(action,current.value,key)
     accept(result)
     if(key&&fields.value.some(f=>f.key===key))selected(key)
     closeModal()
     if(advance) selected(fields.value[idx.value+1]?.key||'')
     await jump(current.value)
   })
+}
+const dragging=ref(''), insertion=ref(-1)
+function move(key:string, direction:'up'|'down'|'to', targetIndex?:number){
+  if(busy.value||!key)return
+  run(async()=>{
+    const result=await call('Move',{key,direction,targetIndex})
+    const byKey=new Map(fields.value.map(field=>[field.key,field]))
+    data.value.extract_rules.fields=result.order.map((k:string)=>byKey.get(k))
+    builders.changed('Move',key)
+    edit.value.ticket=result.ticket
+    edit.value.undo=result.undo
+    edit.value.redo=result.redo
+    proof.value=null
+    note('Reihenfolge gespeichert.')
+    await nextTick()
+    if(direction!=='to')dialog.value?.querySelector('.fieldItem.selected')?.scrollIntoView({block:'nearest'})
+  })
+}
+function dragStart(event:DragEvent,key:string){
+  if(!event.dataTransfer||busy.value)return
+  dragging.value=key
+  event.dataTransfer.effectAllowed='move'
+  event.dataTransfer.setData('application/x-are-field',key)
+}
+function dragOver(event:DragEvent,index:number){
+  if(!dragging.value)return
+  event.preventDefault()
+  const row=event.currentTarget as HTMLElement
+  const bounds=row.getBoundingClientRect()
+  insertion.value=index+Number(event.clientY>bounds.top+bounds.height/2)
+  const list=row.parentElement!
+  const area=list.getBoundingClientRect()
+  if(event.clientY<area.top+24)list.scrollTop-=24
+  if(event.clientY>area.bottom-24)list.scrollTop+=24
+}
+function dragEnd(){
+  dragging.value=''
+  insertion.value=-1
+}
+function drop(){
+  const key=dragging.value
+  const from=fields.value.findIndex(f=>f.key===key)
+  const dest=insertion.value-Number(insertion.value>from)
+  dragEnd()
+  if(from>=0&&dest>=0&&dest!==from)move(key,'to',dest)
 }
 function commit(advance=false){
   if(current.value&&form.value.key!==current.value&&modal.value!=='replace'){modal.value='replace';return}
@@ -152,7 +214,9 @@ function meta(){
 }
 function saveMeta(background=false){
   run(async()=>{
-    accept(await call('Meta',info.value))
+    const updated=await call('Meta',info.value)
+    builders.changed('Meta',current.value)
+    accept(updated)
     saved.value=new Date().toLocaleTimeString()
     initialInfo.value=JSON.stringify(info.value)
     if(!background)closeModal()
@@ -177,11 +241,11 @@ onMounted(()=>{
     if(modal.value==='meta'&&auto.value&&!busy.value&&initialInfo.value!==JSON.stringify(info.value))saveMeta(true)
   },45000)
 })
-onUnmounted(()=>clearInterval(timer))
+onUnmounted(()=>{clearInterval(timer);resetBuilderWindow()})
 </script>
 <template>
-  <dialog ref="dialog" class="studio" aria-label="Regel bearbeiten" @cancel.prevent="!busy&&exit()" @keydown="shortcut">
-    <div class="studioGrid" :inert="busy">
+  <dialog ref="dialog" class="studio" aria-label="Regel bearbeiten" @cancel.prevent="!busy&&!modal&&exit()" @keydown="shortcut">
+    <div class="studioGrid" :inert="busy||modal==='builder'">
       <div class="studioTop">
         <button @click="exit"><Icon name="left"/>{{identity?'Änderungen':'RuleSuite'}}</button>
         <div class="ruleName"><small>ENTWURF · {{edit.keys?.join(' · ')||data.assay_key}}</small><h2 class="clip">{{data.assay_name}}</h2></div>
@@ -215,7 +279,10 @@ onUnmounted(()=>clearInterval(timer))
             </select>
           </div>
           <div class="fieldScroll">
-            <div v-for="f in fields" :key="f.key" :class="['fieldItem',{selected:current===f.key}]">
+            <div v-for="(f,i) in fields" :key="f.key" :class="['fieldItem',{selected:current===f.key,
+              before:insertion===i,after:insertion===fields.length&&i===fields.length-1,dragging:dragging===f.key}]"
+              @dragover="dragOver($event,i)" @drop.prevent="drop" @dragend="dragEnd">
+              <span class="grip" draggable="true" @dragstart="dragStart($event,f.key)" title="Zum Verschieben ziehen" aria-hidden="true">⠿</span>
               <input type="checkbox" :aria-label="'Markieren '+f.key" :checked="shown.includes(f)"
                 @change="hidden=shown.includes(f)?[...hidden,f.key]:hidden.filter(k=>k!==f.key)">
               <button @click="select(f.key)" :title="f.key">
@@ -226,8 +293,8 @@ onUnmounted(()=>clearInterval(timer))
           <div class="fieldTools">
             <button @click="select('')">+ Neu</button>
             <button :disabled="!current" @click="guard(()=>{nextKey='';modal='copy'})">Duplizieren</button>
-            <button title="Nach oben" :disabled="idx<=0" @click="guard(()=>mutate('Move',{direction:'up'}))">↑</button>
-            <button title="Nach unten" :disabled="idx<0||idx===fields.length-1" @click="guard(()=>mutate('Move',{direction:'down'}))">↓</button>
+            <button title="Nach oben" :disabled="idx<=0" @click="move(current,'up')">↑</button>
+            <button title="Nach unten" :disabled="idx<0||idx===fields.length-1" @click="move(current,'down')">↓</button>
             <button class="danger" :disabled="!current" @click="modal='remove'">Löschen</button>
           </div>
         </section>
@@ -261,7 +328,7 @@ onUnmounted(()=>clearInterval(timer))
             <button class="primary" :disabled="!form.key||!form.regex||!!current&&!dirty" @click="commit(guided)">
               {{guided?'Übernehmen & weiter':!current?'Feld hinzufügen':form.key===current?'Änderung anwenden':'Markiertes Feld ersetzen'}}
             </button>
-            <button @click="selected(current)" :disabled="!dirty">Abbrechen</button>
+            <button @click="discard" :disabled="!dirty">Abbrechen</button>
           </div>
         </section>
       </div>
@@ -272,8 +339,13 @@ onUnmounted(()=>clearInterval(timer))
         <span v-else-if="doc">{{doc.rows.filter((r:any)=>r.matched).length}} / {{fields.length}} Treffer</span>
       </div>
     </div>
-    <RegexBuilder v-if="modal==='builder'" :field="form.key" :selection="selection" :request="request" :ticket="edit.ticket" :existing="search()"
-      @apply="assign" @close="closeModal"/>
+    <BuilderWindow v-if="modal==='builder'" :title="'Regex-Baukasten · '+(form.key||'Neues Feld')" @closed="selection=null;closeModal()"
+      @failed="closeModal();error='Baukasten konnte nicht geöffnet werden. Bitte erneut versuchen.'">
+      <RegexBuilder :field="form.key" :selection="selection" :request="request" :ticket="edit.ticket" :existing="search()"
+        v-bind="{initial:builders.read(current,form.regex).input,stale:builders.read(current,form.regex).stale}"
+        @pause="builders.pause(current,$event)" @apply="applyBuilder"
+        @cancel="builders.cancel(current);selection=null;closeModal()" @close="selection=null;closeModal()"/>
+    </BuilderWindow>
     <RuleDialog v-else-if="modal" :title="titles[modal]" @close="closeModal" :busy="busy">
       <div v-if="error" role="alert" class="bad">{{error}}</div>
       <div v-if="modal==='options'" class="ruleOptions">
@@ -321,7 +393,7 @@ onUnmounted(()=>clearInterval(timer))
       </div>
       <template v-else-if="modal==='discard'">
         <p>Das aktuelle Feld wurde geändert. Ungespeicherte Eingaben verwerfen?</p>
-        <div class="ruleLine"><button @click="closeModal">Zurück</button><button @click="closeModal();selected(current);pending()">Verwerfen</button></div>
+        <div class="ruleLine"><button @click="closeModal">Zurück</button><button @click="closeModal();discard();pending()">Verwerfen</button></div>
       </template>
       <template v-else-if="modal==='replace'||modal==='remove'">
         <p>{{modal==='remove'?'Feld „'+current+'“ aus diesem Entwurf löschen?':'„'+current+'“ durch „'+form.key+'“ ersetzen?'}}</p>
