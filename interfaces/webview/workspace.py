@@ -25,7 +25,7 @@ class Workspace:
     tools = {"qcList","qcShow","qcSave","qcClose","qcReopen","qcExport",
              "archiveStart","archivePreview","archiveCommit","archiveRecover","archiveAssign","archiveExcept",
              "diagnoses","diagnosis","diagnosisRetry","diagnosisDraft"}
-    actions = {"overview", "import", "watch", "settings", "choosePath", "saveSettings", "saveAuto", "saveProfile",
+    actions = {"overview", "skippedImports", "import", "watch", "settings", "choosePath", "saveSettings", "saveAuto", "saveProfile", "saveProcessing",
                "saveInventory", "migrate", "report", "openReport", "findReport", "output", "changes",
                "openSource", "findSource", "assign", "testShared", "linkShared", "retry", "duplicates", "duplicate", "discard"}
 
@@ -118,7 +118,7 @@ class Workspace:
                 self.targets[key]=(detail.report_id,run.run_id,run.selection_token,detail.store_path)
                 rows.append({"target":key,"name":run.assay_name or group.assay_display_label,
                              "device":run.device_id,"lot":run.lot_id,"revision":run.revision_id,
-                             "pending":run.reanalysis_pending,"conflict":run.validation_ambiguous,
+                             "withoutStatistics":run.without_statistics,"pending":run.reanalysis_pending,"conflict":run.validation_ambiguous,
                              "validation":_validation(run.current_validation),
                              "history":[_validation(x) for x in run.validation_history],
                              "fields":[{"key":f.field_key,"value":f.value} for f in run.fields]})
@@ -143,6 +143,7 @@ class Workspace:
         values=asdict(self.config)
         values.pop("operator_initials",None)
         return {"ticket":self.settings_ticket,"config":values,"rule":asdict(self.rule),
+                "policies":self.s.settings.assay_processing(self.qc.store_path, self.fields),
                 "assays":self.fields, "inventory":self.qc.inventory["snapshot"],
                 "profiles":[{"version":p["version_id"],"value":p["snapshot"]} for p in self.qc.profiles],
                 "migration":bool(self.qc.legacy_source_sha256),"timing":asdict(self.s.settings.get_watch_timing())}
@@ -186,6 +187,12 @@ class Workspace:
             settings.save_qc_inventory(self.qc,args["inventory"],self.initials,uuid4().hex)
         elif action=="migrate":
             settings.migrate_qc_devices(self.qc,self.initials,uuid4().hex)
+        elif action=="saveProcessing":
+            test = args["test"]
+            if not self.fields.get(test) or self.fields[test] != self.s.active_fields().get(test):
+                raise RequestError("Test geändert. Bitte neu laden.")
+            settings.set_assay_processing(self.qc.store_path, test, args["mode"], args["exceptions"],
+                expected_version=args["version"], initials=self.initials, request_id=uuid4().hex)
         elif action=="saveProfile":
             settings.save_qc_profile(self.qc,args["profile"],expected_version_id=args["version"],
                                      operator_initials=self.initials,request_id=uuid4().hex)
@@ -254,7 +261,7 @@ class Workspace:
         if action in self.tools:
             if action.startswith("qc"):
                 from .statistics import Statistics
-                self.statistics = self.statistics or Statistics(self.s.results, self.initials)
+                self.statistics = self.statistics or Statistics(self.s.results, self.initials, self.targets)
                 return self.statistics.handle(action, args, selection)
             if action.startswith("archive"):
                 from .archive import Archive
@@ -263,6 +270,8 @@ class Workspace:
             from .diagnostics import Diagnostics
             self.diagnostics = self.diagnostics or Diagnostics(self.s)
             return self.diagnostics.handle(action, args)
+        if action=="skippedImports":
+            return self.s.results.list_skipped_imports(store_path=self.store)
         if action=="overview":
             return self._overview()
         if action in ("import","watch"):

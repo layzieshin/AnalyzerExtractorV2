@@ -7,7 +7,8 @@ from .review import RequestError
 
 
 class Statistics:
-    def __init__(self, results, initials):
+    def __init__(self, results, initials, targets=None):
+        self.targets = targets if targets is not None else {}
         self.results = results
         self.initials = initials
         self.ticket = ""
@@ -17,7 +18,8 @@ class Statistics:
         self.ticket = ""
         self.cases = {uuid4().hex: c for c in self.results.list_qc_lots()}
         return [dict(id=k, name=c.assay_name, identifier=c.assay_key, device=c.device_name, lot=c.kit_lot,
-                     state=c.state, start=c.start_date, profiles=c.profile_options,
+                     state=c.state, deviceId=c.device_id, count=c.count, pending=c.pending,
+                     additions=c.additions, closedAt=c.closed_at, closedBy=c.closed_by, lastClosed=c.last_closed, start=c.start_date, profiles=c.profile_options,
                      profile=c.profile_version_id, selected=c.lot_key == selected)
                 for k, c in self.cases.items()]
 
@@ -44,11 +46,16 @@ class Statistics:
             if not self.evidence:
                 raise
             note = str(exc)
-        self.witnesses = {}
-        if case.state == "open" and not version and profile == case.profile_version_id and detail.source_manifest["included"]:
-            self.witnesses = {uuid4().hex: w for w in self.results.list_qc_close_witnesses(detail)}
         model = self.analysis.model if self.analysis else {}
         source = model.get("source_manifest", {})
+        people = {}
+        for item in source.get("population", ()):
+            person = people[item["run_id"]] = dict(user=item["raw_payload"].get("ANWENDER", ""),
+                validated=(item.get("validation") or {}).get("operator_initials", ""))
+            if not self.evidence and not item.get("validation") and item.get("report_id"):
+                key = uuid4().hex
+                self.targets[key] = (item["report_id"], item["run_id"], item["selection_token"], case.store_path)
+                person["review"] = key
         self.ticket = uuid4().hex
         defaults = {c["control_id"]: c["sd_reference"]["value"]
                     for c in detail.source_manifest["profile_snapshot"]["controls"]
@@ -62,8 +69,7 @@ class Statistics:
                     included=source.get("included", []), excluded=source.get("excluded", []),
                     refs={k:v["kind"] for k,v in detail.sd_references.items()} if not self.evidence else {},
                     canReopen=not version and case.state == "closed" and bool(detail.source_manifest["included"]),
-                    witnesses=[dict(id=k, lot=w.case.kit_lot, date=w.case.start_date)
-                               for k,w in self.witnesses.items()])
+                    people=people, metrics=self.analysis.descriptive if self.analysis else {})
 
     def handle(self, action, args, selection):
         if action == "qcList":
@@ -84,8 +90,10 @@ class Statistics:
         if args.get("confirm") is not True or self.historical or not detail.source_manifest["included"]:
             raise RequestError("Aktion nicht bestätigt oder keine aktuelle Auswertung.")
         audit = dict(operator_initials=self.initials, request_id=uuid4().hex)
-        if action == "qcClose" and args.get("witness") in self.witnesses:
-            self.results.close_qc_lot(detail, self.analysis, self.witnesses[args["witness"]], **audit)
+        if action == "qcClose" and detail.case.state == "open" and not self.evidence:
+            if detail.source_manifest["excluded"]:
+                raise RequestError("Offene Messungen zuerst klären.")
+            self.results.close_qc_lot(detail, self.analysis, **audit)
         elif action == "qcReopen" and self.evidence and args.get("reason", "").strip():
             self.results.reopen_qc_lot(detail, reason=args["reason"].strip(), **audit)
         elif action == "qcSave" and not self.evidence:

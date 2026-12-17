@@ -294,8 +294,10 @@ def get_assay_text(
     draft_path: str | None = None,
     *,
     strict: bool = False,
+    editor_preview: bool = False,
 ) -> Dict[str, Any]:
     return RuleSuite().get_assay_text(project_root, pdf_path, assay_key, assay_name, draft_path=draft_path,
+                                     **({"editor_preview": True} if editor_preview else {}),
                                      **({"strict": True} if strict else {}))
 
 

@@ -171,9 +171,19 @@ if __name__ == "__main__":
             operations(root)
         services=create_desktop_services(root)
         session = Session(services.results,services=services if desktop else None)
+        studio_loads = 0
         for line in sys.stdin:
-            if desktop and json.loads(line).get("action") in ("import","rulePdf","ruleDiscover"):
-                line=json.dumps({**json.loads(line),"selection":[str(root/"20261216_MPO.pdf")]})
+            action = json.loads(line).get("action")
+            if desktop and action in ("import","rulePdf","ruleDiscover","ruleSecondaryPdf"):
+                selected = root / "20261216_MPO.pdf"
+                if action == "rulePdf":
+                    studio_loads += 1
+                if action == "ruleSecondaryPdf" or (action == "rulePdf" and studio_loads == 2):
+                    key = "(9000)" if action == "ruleSecondaryPdf" else "(26e3)"
+                    selected = root / ("Zweitbericht.pdf" if action == "ruleSecondaryPdf" else "Neue_Kennung.pdf")
+                    if not selected.exists():
+                        report(selected, "Anti-MPO IgG", key, "20261217_MPO", "10:20:30", "E260827CC", "17.12.2026")
+                line=json.dumps({**json.loads(line),"selection":[str(selected)]})
             print(session.reply(line), flush=True)
         # sqlite3 connections may be in reference cycles; release before Windows cleanup.
         import gc

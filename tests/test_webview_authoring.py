@@ -45,6 +45,89 @@ def test_different_measurements_stop_import_and_show_physical_page_in_editor(tmp
     assert not doc["text"] and not doc["rows"] and doc["page"]
 
 
+def test_unknown_key_does_not_hide_two_page_editor_section(tmp_path):
+    import fitz
+    root = _setup_project(tmp_path)
+    _v2_draft(root)
+    pdf = root / "changed.pdf"
+    with fitz.open() as document:
+        for body in ("Lot: A1\nDate: 2026-01-01", "Continuation\nOther assay (2222)\nNot part of A"):
+            document.new_page().insert_text((40, 50), "\n".join([
+                "Validationskriterien erfüllt", "Assay A", "Plattenname: P01 Zeit: 12:30:00",
+                "Anwender: Operator Datum: 01.01.2026", r"Test: C:\Assays\Assay A.asy (26e3)", body]))
+        document.save(pdf)
+    s, call = studio(root)
+    expected = s.rules.get_assay_text(str(pdf), "(26e3)", "Assay A")["assay_block"]
+    assert "Continuation" in expected and "Not part of A" not in expected
+    row = next(i for i in call("List") if i["kind"] == "draft")
+    initial = call("Open", id=row["id"])
+    data = call("Pdf", pdf=pdf, ticket=initial["ticket"])
+    assert data["document"]["text"] == expected
+    assert data["document"]["identity"]["key"] == "(26e3)"
+    assert data["document"]["rows"]
+    assert s.rules.manufacturer_keys("(1111)") == ("(1111)",)
+
+
+@pytest.mark.parametrize("title", [
+    "Assay A (2222)", "Assay A plus (26e3)", "Assay A (26e3)\nAssay A (abcd)",
+])
+def test_preview_never_guesses_or_reassigns_another_rule(tmp_path, title):
+    root = _setup_project(tmp_path)
+    services, _ = studio(root)
+    pdf = _v2_pdf(root / "mixed.pdf", header=title)
+    source = services.rules.get_assay_text(str(pdf), "(1111)", "Assay A")
+    assert not source["assay_block"] and "identity" not in source
+
+
+@pytest.mark.parametrize("existing", [False, True])
+def test_assign_in_editor_checks_active_rule_and_pending_sources(tmp_path, existing):
+    import fitz
+    import json
+    from test_rulesuite_identity_cases import _project, _block
+    from src.jobcontroller.api import submit
+    from src.rulesuite.api import list_assay_identity_cases
+    _project(tmp_path, (("(1111)", "Assay A"), ("(3333)", "Assay A")))
+    s, call = studio(tmp_path)
+    store = s.settings.load().sqlite_path
+
+    def create_pdf(filename, value):
+        path = tmp_path / filename
+        with fitz.open() as document:
+            document.new_page().insert_text((40, 50), _block(value=value))
+            document.save(path)
+        return path
+
+    if existing:
+        source = create_pdf("earlier.pdf", "41")
+        job = submit(str(source), str(tmp_path), sqlite_path=store, device_id="TEST")
+        assert job.details["error"] == "assay_identity_change_pending"
+    index = tmp_path / "rules/index.json"
+    original = index.read_bytes()
+    initial = call("Open", id=next(i["id"] for i in call("List") if i["key"] == "(1111)"))
+    pdf = create_pdf("editor.pdf", "42")
+    data = call("Pdf", pdf=pdf, ticket=initial["ticket"])
+    assert len(data["document"]["identity"]["targets"]) == 2
+    args = {"ticket": data["ticket"], "target": "(1111)"}
+    with pytest.raises(RequestError):
+        call("Proof", ticket=data["ticket"])
+    with pytest.raises(RequestError):
+        call("AssignmentConfirm", **args, confirm=True)
+    checked = call("AssignmentCheck", **args)
+    assert checked["ok"] and len(checked["reports"]) == (2 if existing else 1)
+    with pytest.raises(RequestError):
+        call("AssignmentConfirm", **{**args, "target": "(3333)"}, confirm=True, confirmation=checked["confirmation"])
+    assert index.read_bytes() == original
+    checked = call("AssignmentCheck", **args)
+    result = call("AssignmentConfirm", **args, confirm=True, confirmation=checked["confirmation"])
+    assert result["document"]["identity"] is None
+    assert result["keys"] == ("(1111)", "(2222)")
+    assert json.loads(index.read_bytes())["assays"][0]["additional_assay_keys"] == ["(2222)"]
+    cases = list_assay_identity_cases(str(tmp_path), store_path=store)
+    assert [case["status"] for case in cases] == (["activated"] if existing else [])
+    if not existing:
+        assert not (tmp_path / "jobs").exists()
+
+
 def test_select_capture_edit_and_history(tmp_path):
     root = _setup_project(tmp_path)
     draft = Path(_v2_draft(root))
@@ -102,6 +185,53 @@ def test_one_pdf_and_exact_attempt(tmp_path, second):
     else:
         with pytest.raises(RequestError):
             call("Activate", attempt=proof["attempt"], confirm=True, **args)
+
+
+@pytest.mark.parametrize("kind", ["valid", "copy", "changed", "foreign", "incomplete", "after_test", "missing"])
+def test_manual_secondary_is_explicit_and_never_skipped(tmp_path, kind):
+    root = _setup_project(tmp_path)
+    draft = _v2_draft(root)
+    primary = _v2_pdf(root / "primary.pdf")
+    other = _v2_pdf(root / "selected.pdf", value="SECOND",
+                    header="Instrument Alpha (2222)" if kind == "foreign" else "Instrument Alpha (1111)",
+                    date="" if kind == "incomplete" else "2026-03-03")
+    if kind == "copy":
+        other.write_bytes(primary.read_bytes())
+    if kind == "missing":
+        other = root / "not-available.pdf"
+    s, call = studio(root)
+    s.rules._authoring_source_reader = lambda **kw: iter(())
+    initial = call("Open", id=next(i["id"] for i in call("List") if i["kind"] == "draft"))
+    ticket = call("Pdf", pdf=primary, ticket=initial["ticket"])["ticket"]
+    previous = call("Proof", ticket=ticket)
+    assert previous["ready"] and previous["secondary"]["status"] == "not_available"
+    assert call("SecondaryPdf", ticket=ticket) is None
+    change = call("SecondaryPdf", pdf=other, ticket=ticket)
+    ticket = change["ticket"]
+    assert change["secondaryFile"] == other.name
+    with pytest.raises(RequestError):
+        call("Activate", ticket=ticket, attempt=previous["attempt"], confirm=True)
+    if kind == "changed":
+        other.write_bytes(b"changed")
+    proof = call("Proof", ticket=ticket)
+    passed = kind in {"valid", "after_test"}
+    assert proof["ready"] == passed
+    assert proof["secondary"]["status"] == ("passed" if passed else "failed")
+    if passed:
+        assert proof["secondary"]["data"]["test"] == "SECOND"
+        receipt = s.rules.verify_authoring_proof("(1111)", draft)["proof"]
+        assert receipt["version"] == 2 and receipt["secondary"]["source"]["kind"] == "manual_pdf"
+        assert "data" not in receipt["secondary"]
+    if kind == "valid":
+        assert call("Activate", ticket=ticket, attempt=proof["attempt"], confirm=True)["activated"]
+        return
+    if kind == "after_test":
+        other.write_bytes(b"replaced")
+    with pytest.raises(RequestError):
+        call("Activate", ticket=ticket, attempt=proof["attempt"], confirm=True)
+    automatic = call("SecondaryAuto", ticket=ticket)
+    assert not automatic["secondaryFile"]
+    assert call("Proof", ticket=automatic["ticket"])["secondary"]["status"] == "not_available"
 
 
 def test_lifecycle_and_bound_discard(tmp_path):

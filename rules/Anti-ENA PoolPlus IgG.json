@@ -99,7 +99,7 @@
       },
       {
         "key": "PCQ1_IST",
-        "regex": "\\bPCQ1\\b[^\\n]*?(\\d+(?:[\\.,]\\d+)?)",
+        "regex": "(?:^|\\n)\\bPCQ1\\b[^\\n]*?(\\S+)\\s*\\+",
         "required": false,
         "search_from": {
           "line": 38
@@ -123,7 +123,7 @@
       },
       {
         "key": "NCQ1_IST",
-        "regex": "\\bNCQ1\\b[^\\n]*?(\\d+(?:[\\.,]\\d+)?)",
+        "regex": "(?:^|\\n)\\bNCQ1\\b[^\\n]*?(\\S+)\\s*\\-",
         "required": false,
         "search_from": {
           "line": 41

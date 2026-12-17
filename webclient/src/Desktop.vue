@@ -32,7 +32,7 @@ async function run(fn:()=>Promise<void>){
 }
 function go(next:string,id=''){
   if(busy.value || props.leaving) return
-  target.value=next==='review'||next==='rules'?id:''
+  target.value=next==='review'||next==='rules'||next==='statistics'?id:''
   report.value=next==='results'||next==='settings'?id:''
   tab.value=next
   error.value=''
@@ -119,10 +119,10 @@ const badges:Record<string,string>={review:'open',changes:'changes'}
           </article>
         </template>
         <Results v-if="tab==='results'&&state" :reports="state.reports" :selected="report" :request="request" @review="id=>go('review',id)" @update="run(refresh)"/>
-        <Statistics v-if="tab==='statistics'" :request="request" @profiles="go('settings','Prüfprofile')"/>
+        <Statistics v-if="tab==='statistics'" :request="request" :profiles="target==='profiles'" @processing="go('rules','processing')" @review="id=>go('review',id)"/>
         <Diagnostics v-if="tab==='diagnostics'" :request="request" @go="go"/>
         <Changes v-if="tab==='changes'" :request="request" @update="run(refresh)" @edit="id=>go('rules',id)"/>
-        <Rules v-if="tab==='rules'" :request="request" :identity="target" @back="go('changes')" @update="run(refresh)"/>
+        <Rules v-if="tab==='rules'" :request="request" :identity="target==='processing'?'':target" :processing="target==='processing'" @profiles="go('statistics','profiles')" @back="go('changes')" @update="run(refresh)"/>
         <Settings v-if="tab==='settings'" :initial="report" :request="request" @update="run(refresh)"/>
       </div>
     </main>

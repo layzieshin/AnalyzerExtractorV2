@@ -114,6 +114,18 @@ def list_result_charges(store_spec: dict[str, Any], assay_key: str) -> list[dict
     return [{"lot_id": lot, "charge": lot} for lot in lots]
 
 
+def pending_duplicate_run_ids(store_spec: dict[str, Any]) -> set[int]:
+    """QC reads must never initialize or migrate the duplicate ledger."""
+    path = _resolve_path(store_spec)
+    if not path.is_file():
+        return set()
+    with _connect_readonly(path) as conn:
+        if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='duplicate_candidates'").fetchone():
+            return set()
+        return {int(row[0]) for row in conn.execute(
+            "SELECT existing_run_id FROM duplicate_candidates WHERE status='pending'")}
+
+
 def list_result_runs(
     store_spec: dict[str, Any],
     *,

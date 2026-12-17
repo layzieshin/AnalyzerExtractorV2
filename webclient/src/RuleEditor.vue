@@ -16,6 +16,8 @@ const edit=ref(props.initial),guided=ref(props.guided),current=ref(''),modal=ref
 const dialog=ref<HTMLDialogElement>(),viewer=ref<InstanceType<typeof Document>>()
 const form=ref<any>({}),original=ref(''),test=ref<any>(),selection=ref<any>(),nextKey=ref('')
 const data=computed(()=>edit.value.data),doc=computed(()=>edit.value.document)
+const target=ref(''),assignment=ref<any>()
+const candidate=computed(()=>doc.value?.identity?.targets.find((item:any)=>item.key===target.value))
 const fields=computed<any[]>(()=>data.value.extract_rules.fields)
 const idx=computed(()=>fields.value.findIndex(f=>f.key===current.value))
 const group=ref(1),marks=ref('Alle markieren'),hidden=ref<string[]>([])
@@ -24,7 +26,7 @@ const shown=computed(()=>fields.value.filter(f=>!hidden.value.includes(f.key)&&m
   (marks.value!=='Nur aktives Feld'||current.value===f.key)&&(marks.value!=='Nur Treffer'||hit(f.key)?.matched)))
 const log=ref<string[]>([]),report=ref<any>(),proof=ref<any>(),library=ref<any[]>([]),pattern=ref<HTMLTextAreaElement>()
 const info=ref<any>(),auto=ref(true),saved=ref(''),initialInfo=ref('')
-const titles:Record<string,string>={remove:'Feld löschen?',copy:'Feld duplizieren',options:'Feldoptionen',library:'Regex-Bibliothek',
+const titles:Record<string,string>={assign:'Neue Herstellerkennung zuordnen',remove:'Feld löschen?',copy:'Feld duplizieren',options:'Feldoptionen',library:'Regex-Bibliothek',
   meta:'Regeldetails',log:'Sitzungsprotokoll',structure:'Strukturprüfung',diff:'Änderungsnachweis',batch:'Feldprüfung',
   release:'Regelprüfung',activate:'Regel aktivieren?',replace:'Markiertes Feld ersetzen?',discard:'Nicht übernommene Eingaben',details:'Testergebnis'}
 const call=(action:string,args:object={})=>props.request('rule'+action,{ticket:edit.value.ticket,...args})
@@ -99,6 +101,9 @@ function page(n:number,up:boolean){
 function accept(state:any){
   edit.value=state
   proof.value=selection.value=null
+  const targets=state.document?.identity?.targets||[]
+  target.value=targets.length===1?targets[0].key:''
+  assignment.value=null
   hidden.value=[]
   selected(fields.value[idx.value]?.key||fields.value[0]?.key||'')
   if(state.note)note(state.note)
@@ -190,6 +195,33 @@ function showReport(which:string){
     modal.value=which.toLowerCase()
   })
 }
+function assignKey(confirm=false){
+  run(async()=>{
+    if(confirm){
+      const state=await call('AssignmentConfirm',{target:target.value,confirmation:assignment.value.confirmation,confirm:true})
+      closeModal()
+      accept(state)
+      await jump(current.value)
+    }else{
+      assignment.value=await call('AssignmentCheck',{target:target.value})
+      modal.value='assign'
+    }
+  })
+}
+function secondary(automatic=false){
+  run(async()=>{
+    const updated=await call(automatic?'SecondaryAuto':'SecondaryPdf')
+    if(!updated)return
+    Object.assign(edit.value,updated)
+    proof.value=null
+    note(automatic?'Zweitprüfung wieder automatisch':'Zweit-PDF: '+updated.secondaryFile)
+    if(modal.value==='release'){
+      modal.value=''
+      proof.value=await call('Proof')
+      modal.value='release'
+    }
+  })
+}
 function check(){
   if(dirty.value){error.value='Bitte zuerst das Feld übernehmen oder die Eingabe abbrechen.';return}
   run(async()=>{
@@ -250,18 +282,32 @@ onUnmounted(()=>{clearInterval(timer);resetBuilderWindow()})
         <button @click="exit"><Icon name="left"/>{{identity?'Änderungen':'RuleSuite'}}</button>
         <div class="ruleName"><small>ENTWURF · {{edit.keys?.join(' · ')||data.assay_key}}</small><h2 class="clip">{{data.assay_name}}</h2></div>
         <button @click="guided=!guided">{{guided?'Direkter Editor':'Geführter Modus'}}</button>
-        <button class="primary" @click="check" :disabled="!doc?.text||dirty">Regel prüfen</button>
+        <button class="primary" v-if="doc?.identity" @click="assignKey()" :disabled="!candidate||dirty">Kennung prüfen</button>
+        <button class="primary" v-else @click="check" :disabled="!doc?.text||dirty">Regel prüfen</button>
         <button @click="modal='activate'" :disabled="!proof?.ready||dirty">Aktivieren</button>
       </div>
       <div class="ruleBar">
         <button @click="pdf"><Icon name="upload"/>PDF laden</button>
-        <span class="clip">{{doc?.file||'Keine Test-PDF'}}</span>
+        <span class="clip" :title="doc?.file">{{doc?.file||'Keine Test-PDF'}}</span>
+        <button class="secondaryChoice" :title="edit.secondaryFile||'Automatisch · Zweit-PDF selbst auswählen'"
+          @click="secondary()"><span class="clip">Zweit-PDF: {{edit.secondaryFile||'Auto'}}</span></button>
+        <button v-if="edit.secondaryFile" aria-label="Wieder automatisch" title="Wieder automatisch" @click="secondary(true)">×</button>
         <button title="Rückgängig (Strg+Z)" :disabled="!edit.undo" @click="guard(()=>mutate('Undo'))">↶</button>
         <button title="Wiederholen (Strg+Y)" :disabled="!edit.redo" @click="guard(()=>mutate('Redo'))">↷</button>
         <button @click="guard(meta)">Regeldetails</button>
         <button @click="showReport('Structure')">Struktur</button>
         <button @click="showReport('Diff')">Änderungen</button>
         <button @click="modal='log'">Protokoll</button>
+      </div>
+      <div class="guideBar newKey" v-if="doc?.identity">
+        <b>Neue Kennung {{doc.identity.key}}</b>
+        <span class="clip" :title="doc.identity.name">{{doc.identity.name}}</span>
+        <select v-if="doc.identity.targets.length>1" v-model="target" aria-label="Aktive Zielregel">
+          <option value="" disabled>Zielregel wählen …</option>
+          <option v-for="row in doc.identity.targets" :key="row.key" :value="row.key">{{row.name}} · {{row.keys.join(', ')}}</option>
+        </select>
+        <template v-else-if="candidate">Bisher: {{candidate.keys.join(', ')}}</template>
+        <template v-else>Keine passende aktive Regel · Nur Vorschau</template>
       </div>
       <div class="guideBar" v-if="guided">
         <b>{{idx<0?'Neues Feld':'Feld '+(idx+1)+' von '+fields.length}}</b>
@@ -302,7 +348,7 @@ onUnmounted(()=>{clearInterval(timer);resetBuilderWindow()})
           @focus="select" @page="page" @selectText="selectText"/>
         <div class="panel emptyDocument" v-else>
           <Icon name="file"/><h3>Test-PDF auswählen</h3>
-          <p>Die zweite Prüfung startet beim Prüfen der Regel automatisch.</p>
+          <p>{{edit.secondaryFile?'Zweit-PDF: '+edit.secondaryFile:'Die Zweitprüfung läuft automatisch. Du kannst auch selbst eine zweite PDF auswählen.'}}</p>
           <button class="primary" @click="pdf">PDF laden</button>
         </div>
         <section class="panel fieldForm">
@@ -402,6 +448,21 @@ onUnmounted(()=>{clearInterval(timer);resetBuilderWindow()})
           <button v-else class="primary" @click="commit(guided)">Feld ersetzen</button>
         </div>
       </template>
+      <template v-else-if="modal==='assign'">
+        <h3>{{doc.identity.key}} → {{candidate.name}} · {{candidate.keys.join(', ')}}</h3>
+        <p>Geprüft wurde die aktive Regel. Der Entwurf wird nicht aktiviert.</p>
+        <section v-for="(row,i) in assignment.reports" :key="i">
+          <strong :class="row.ok?'good':'bad'">{{row.file}} · {{Object.values(row.fields).filter(v=>v!=null&&String(v).trim()).length}}
+            von {{Object.keys(row.fields).length}} Feldern · {{row.ok?'Bestanden':'Nicht bestanden'}}</strong>
+          <details><summary>Feldwerte anzeigen</summary>
+            <table><tbody><tr v-for="(value,key) in row.fields" :key="key"><td>{{key}}</td><td>{{value??'–'}}</td></tr></tbody></table>
+          </details>
+        </section>
+        <p v-if="!assignment.ok" class="bad">Die Regel passt nicht vollständig. Bitte Regel bearbeiten oder eine eigene Variante anlegen.</p>
+        <div class="dialogEnd"><button @click="closeModal">Abbrechen</button>
+          <button v-if="assignment.ok" class="primary" @click="assignKey(true)">Kennung dauerhaft zuordnen</button>
+        </div>
+      </template>
       <template v-else-if="modal==='activate'">
         <p v-if="edit.keys?.length>1">Diese Regel gilt für alle Kennungen: {{edit.keys.join(', ')}}</p>
         <p>{{data.assay_name}} · {{proof.mode==='update'?'Aktive Regel aktualisieren':'Neue Regel aktivieren'}}?</p>
@@ -410,6 +471,7 @@ onUnmounted(()=>{clearInterval(timer);resetBuilderWindow()})
         <div class="ruleLine"><button @click="closeModal">Abbrechen</button><button class="primary" @click="activate">Jetzt aktivieren</button></div>
       </template>
       <RuleReport v-else :mode="modal" :report="report" :proof="proof" :fields="fields" :text="doc?.text||''"
+        @secondary="secondary"
         @focus="key=>{closeModal();select(key)}" @activate="!dirty&&(modal='activate')" @close="closeModal" @later="exit"/>
     </RuleDialog>
   </dialog>

@@ -90,6 +90,19 @@ def _active_catalogue(root: Path, *, expected_index_sha256: str | None = None) -
     return active, _digest(signature)
 
 
+def editor_candidates(root: Path, name: str) -> list[dict[str, Any]]:
+    """Offer active rule owners, not one choice per manufacturer key."""
+    active, _ = _active_catalogue(root)
+    owners = {}
+    for row in active.values():
+        if _name_key(row["assay_name"]) == _name_key(name):
+            owner = row["owner_key"]
+            item = owners.setdefault(owner, {"key": owner, "name": row["assay_name"], "keys": [],
+                                             "sha256": row["rule_sha256"]})
+            item["keys"].append(row["assay_key"])
+    return list(owners.values())
+
+
 def _historical_names(root: Path, store_path: str, active: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
     """Read frozen original report identity, not a revised display-name guess."""
     if not Path(store_path).exists():

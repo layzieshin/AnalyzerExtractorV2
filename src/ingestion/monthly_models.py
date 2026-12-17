@@ -25,6 +25,7 @@ class ArchiveGroup:
     evidence_sha256: str
     no_res_sources: tuple[str, ...] = ()
     related_res: tuple[ArchiveSource, ...] = ()
+    skipped_pdfs: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

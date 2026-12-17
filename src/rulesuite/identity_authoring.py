@@ -12,7 +12,7 @@ from uuid import uuid4
 from src.assaycandidate.api import assay_bindings, canonical_assay_key
 
 from .errors import RuleSuiteError
-from .identity_cases import _catalogue_path, _digest, _load_catalogue, _name_key, _path_key
+from .identity_cases import _catalogue_path, _digest, _load_catalogue, _name_key, _path_key, editor_candidates
 from .json_io import _write_bytes_atomic, _write_json_atomic
 from .lifecycle import _active_ruleset_path, _publish_new_draft_exclusive, rulesuite_draft_lock, rulesuite_lifecycle_lock
 from .templates import blank_draft_data, draft_path_for_assay
@@ -129,9 +129,10 @@ def _check_sources(root, case, paths, rule):
             digest = hashlib.sha256(payload).hexdigest()
             if digest != row["pdf_sha256"]:
                 raise RuleSuiteError("Die betroffene PDF wurde verändert.")
-            if digest in seen:
+            block = (digest, row["assay_block_sha256"])
+            if block in seen:
                 continue
-            seen.add(digest)
+            seen.add(block)
             pdf = Path(temp) / "source.pdf"
             pdf.write_bytes(payload)
             ok = False
@@ -148,17 +149,31 @@ def _check_sources(root, case, paths, rule):
 
 
 def check_shared_rule(project_root: str, case_id: str, *, store_path: str, expected_identity_token: str,
-                      source_assay_key: str, expected_rule_sha256: str, paths: dict, confirmation=None):
+                      source_assay_key: str, expected_rule_sha256: str, paths: dict, confirmation=None,
+                      editor_source: dict | None = None):
     """Test exact PDF snapshots; only publish a previously previewed decision."""
     root = Path(project_root).resolve()
     path = _catalogue_path(root)
     index_path = root / "rules" / "index.json"
     catalogue = _load_catalogue(path)
     case = catalogue["cases"].get(case_id)
-    if (not case or case.get("project_root") != str(root) or case["store_path"] != _path_key(store_path)
-            or case["identity_token"] != expected_identity_token or case.get("assignment") or case.get("activation")):
+    if case_id and (not case or case.get("project_root") != str(root) or case["store_path"] != _path_key(store_path)
+                    or case["identity_token"] != expected_identity_token or case.get("assignment") or case.get("activation")):
         raise RuleSuiteError("Der Fall wurde geändert. Bitte neu laden.")
-    key = case["assay_key"]
+    if not case and not editor_source:
+        raise RuleSuiteError("Kein Nachweis für die Kennung.")
+    key = canonical_assay_key((case or editor_source)["assay_key"])
+    if editor_source:
+        choices = editor_candidates(root, editor_source["assay_name"])
+        if (key != editor_source["assay_key"] or not any(
+                item["key"] == source_assay_key and item["sha256"] == expected_rule_sha256 for item in choices)):
+            raise RuleSuiteError("Die gewählte Regel passt nicht mehr zur PDF. Bitte neu laden.")
+    def conflict(current):
+        return (current["cases"].get(case_id) != case or _new_case_draft_path(root, key).exists()
+                or any(c != case and c["assay_key"] == key for c in current["cases"].values()))
+
+    if conflict(catalogue):
+        raise RuleSuiteError("Zu dieser Kennung gibt es bereits einen Entwurf oder einen anderen Fall.")
     original = index_path.read_bytes()
     index = json.loads(original)
     bindings = assay_bindings(index)
@@ -167,28 +182,34 @@ def check_shared_rule(project_root: str, case_id: str, *, store_path: str, expec
         raise RuleSuiteError("Kennung bereits vergeben.")
     source, filename, raw = _active_ruleset_path(str(root), source_assay_key)
     sha = hashlib.sha256(raw).hexdigest()
-    if sha != expected_rule_sha256 or not any(c["assay_key"] == source_assay_key and c["rule_sha256"] == sha
-                                               for c in case["candidate_assays"]):
+    if sha != expected_rule_sha256 or (case and not any(c["assay_key"] == source_assay_key and c["rule_sha256"] == sha
+                                                        for c in case["candidate_assays"])):
         raise RuleSuiteError("Regel geändert. Bitte neu prüfen.")
-    reports = _check_sources(root, case, paths, json.loads(raw))
+    # A directly selected PDF is extra evidence, never a synthetic import or retry job.
+    evidence = copy.deepcopy(case) if case else {"assay_key": key, "sources": [], "observed_names": []}
+    if editor_source:
+        evidence["sources"].append(editor_source)
+        evidence["observed_names"].append(editor_source["assay_name"])
+    reports = _check_sources(root, evidence, paths, json.loads(raw))
     ok = bool(reports) and all(report["ok"] for report in reports)
-    token = _digest([case, source_assay_key, sha, hashlib.sha256(original).hexdigest(), reports])
+    token = _digest([evidence, _path_key(store_path), source_assay_key, sha, hashlib.sha256(original).hexdigest(), reports])
     if confirmation is None:
         return {"reports": reports, "token": token if ok else "", "ok": ok}
     if not ok or confirmation != token:
         raise RuleSuiteError("Vorschau nicht mehr gültig oder Felder unvollständig.")
     with rulesuite_lifecycle_lock(str(root)):
-        before = path.read_bytes()
-        current = json.loads(before)
-        if (current["cases"].get(case_id) != case or source.read_bytes() != raw or index_path.read_bytes() != original
+        before = path.read_bytes() if path.exists() else None
+        current = json.loads(before) if before is not None else {"version": 1, "cases": {}}
+        if (conflict(current) or source.read_bytes() != raw or index_path.read_bytes() != original
                 or any(hashlib.sha256(Path(paths[row["source_id"]]).read_bytes()).hexdigest() != row["pdf_sha256"]
-                       for row in case["sources"])
-                or _new_case_draft_path(root, key).exists()
-                or any(c != case and c["assay_key"] == key for c in current["cases"].values())):
+                       for row in evidence["sources"])):
             raise RuleSuiteError("Regel, Entwurf oder Fall geändert. Bitte neu prüfen.")
         owner = bindings[canonical_assay_key(source_assay_key)][1]
         owner.setdefault("additional_assay_keys", []).append(key)
         assay_bindings(index)
+        if not case:
+            _write_json_atomic(index_path, index)
+            return {"ok": True}
         case["assignment"] = {"source_assay_key": source_assay_key, "source_rule_sha256": sha,
                               "initialization": "shared", "identity_token": expected_identity_token,
                               "confirmed_at_utc": datetime.now(timezone.utc).isoformat()}

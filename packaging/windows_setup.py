@@ -215,6 +215,7 @@ def _previous_setups() -> dict[str, Path]:
         "2.5.3": "f2b94281a7a4d7402a7d3abdbe15414305dbd662a376a1252e9bc3be855dcf45",
         "2.6.0": "da08807be5cb3eb29435ef8658337c8a6660ce34e2962f65db4307519a500bdc",
         "2.6.1": "885647efc3137892942a779cc1e9349d8412131af90120fd7b6b1d9b5c666eb1",
+        "2.6.3": "9aae2bc6a75297336ad0d9093003dfc516e74558e418542977a577537a7349b6",
         "2.6.2": "f089032d993a4855466a0b492f8e4fef53763fc2ebc5293882203522d14b565d",
     }
     directory = Path(os.environ["ARE_UPGRADE_SETUPS"])
@@ -233,7 +234,7 @@ def _installed_version(program: Path) -> str:
 
 def _qualify_upgrades(setup: Path, source: Path, test: Path, previous: dict[str, Path], *, registered: bool):
     target = _installed_version(source)
-    for chain in (("2.6.2",), ("2.6.1",), ("2.5.3",), ("2.5.3", "2.6.0")):
+    for chain in (("2.6.3",), ("2.6.2",), ("2.6.1",), ("2.5.3",), ("2.5.3", "2.6.0")):
         folder = test / ("upgrade-" + "-".join(chain))
         folder.mkdir()
         program, data = folder / "App", folder / "Existing Data"
@@ -241,14 +242,13 @@ def _qualify_upgrades(setup: Path, source: Path, test: Path, previous: dict[str,
         _check(_installed_version(program) == chain[0], "wrong starting version")
         assets = program / "_internal/AREWebView/client/assets"
         stale = [p for p in assets.iterdir() if not (source / p.relative_to(program)).exists()]
-        # 2.6.2 shares the stylesheet with 2.6.3. Only the script is retired.
-        expected = [".js"] if chain == ("2.6.2",) else [".css", ".js"]
+        expected = [".css", ".js"]
         _check(sorted(p.suffix for p in stale) == expected, "unexpected stale client assets")
         (data / "storage").mkdir(exist_ok=True)
         (data / "storage/user.sqlite").write_bytes(b"synthetic data sentinel")
         with (data / "rules/Anti-MPO IgG.json").open("ab") as stream:
             stream.write(b"  ")
-        if chain in (("2.6.1",), ("2.6.2",)):
+        if chain in (("2.6.1",), ("2.6.2",), ("2.6.3",)):
             catalog = data / "rules/index.json"
             payload = json.loads(catalog.read_bytes())
             # A reduced catalogue must not leave an orphan in the active directory.

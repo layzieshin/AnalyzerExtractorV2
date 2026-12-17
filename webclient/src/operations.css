@@ -1,3 +1,20 @@
+.lotTiles,.lotHero{display:grid;gap:14px;grid-template-columns:repeat(4,minmax(0,1fr))}
+.lotHero{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
+.desk .lotTiles button{display:grid;grid-template-columns:auto 1fr auto;grid-template-rows:auto auto;gap:2px 12px;padding:16px;text-align:left;border-radius:14px;white-space:normal;height:auto;color:#183349}
+.lotTiles b{font-size:1.75rem;line-height:1.1}
+.lotTiles span{grid-row:2;grid-column:2;color:#50657a}
+.lotTiles button>svg{grid-column:3;grid-row:1/3}
+.lotTiles i,.lotTask i{display:grid;place-items:center;grid-row:1/3;border-radius:11px;width:40px;height:40px;background:#e4f4f0;color:#087270}
+.lotTiles button:nth-child(2) i,.lotTask i{background:#fff1df;color:#a55300}
+.lotTiles button:nth-child(3) i{background:#e8efff;color:#365fa5}
+.lotTasks{max-height:340px;overflow:auto;margin:8px 0}
+.lotTask{display:flex;align-items:center;gap:10px;padding:12px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
+.lotTask i,.lotTask button{flex-shrink:0}
+.lotTask div{flex:1}
+.desk .stats small,.desk .ruleList small{display:block;color:#546a7b;margin-top:3px}
+.desk .stats .attention{color:#924e00}
+@media(max-width:1150px){.lotTiles{grid-template-columns:1fr 1fr}.lotHero{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:860px){.desk .lotTiles button{padding:10px;font-size:.88rem}.lotTiles i,.lotTask i{height:30px;width:30px}.lotTiles,.lotHero{gap:8px}}
 .desk .confirmAction{padding:24px;width:min(510px,94vw);max-height:92dvh;border:1px solid var(--line);border-radius:14px;color:#102535}
 .confirmAction::backdrop{background:#10253599}
 .archiveCheck{max-height:34vh;overflow:auto;margin:8px 0}

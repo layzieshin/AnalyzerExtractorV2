@@ -25,7 +25,7 @@ from src.ingestion.api import (
 from src.jobcontroller.api import get_job_evidence, reanalyze_run
 from src.jobqueue.api import list_jobs
 from src.qualitycontrol.api import (
-    MutationContext, QCAnalysis, QualityControlError, analyze_lot, close_lot, configure_lot, export_report_evidence,
+    eligible_for_statistics, qc_population_index, MutationContext, QCAnalysis, QualityControlError, analyze_lot, close_lot, configure_lot, export_report_evidence,
     get_report_evidence, get_sd_reference_context, render_analysis_pdf, get_inventory as qc_get_inventory,
     get_lot_sources, get_lot, list_lots, list_profiles, lot_identity, open_lot, reopen_lot,
 )
@@ -228,30 +228,58 @@ class ResultsController:
             inventory = qc_get_inventory(spec)
             devices = {row["device_id"]: row for row in inventory["snapshot"]["devices"]}
             profiles = list_profiles(spec)
-            lots = {row["lot_key"]: row for row in list_lots(spec)}
-            named = _named_rows(list_result_runs(spec, limit=None)["runs"], self._project_root)
+            history = list_lots(spec, include_history=True)
+            lots = {row["lot_key"]: row for row in history}
+            closed = {row["lot_key"]: row for row in history if row["state"] == "closed"}
+            families = self._qc_families()
+            named = _named_rows([row for row in list_result_runs(spec, limit=None)["runs"]
+                                 if eligible_for_statistics(row)], self._project_root)
+            grouped = {}
+            for row in named:
+                grouped.setdefault((row.get("device_id"), row.get("assay_key"), row.get("lot_id")), []).append(row)
             identities = {(row.get("device_id"), row.get("assay_key"), row.get("lot_id"))
                           for row in named if row.get("lot_id") and row.get("device_id")}
             identities.update((row["device_id"], row["assay_key"], row["kit_lot"]) for row in lots.values())
+            batch = qc_population_index(spec, named, inventory, list_profiles(spec, include_history=True)) if named else None
             cases = []
             for device_id, assay, kit_lot in sorted(identities):
                 key = lot_identity(device_id, assay, kit_lot)
                 lot = lots.get(key)
+                group = grouped.get((device_id, assay, kit_lot), [])
+                saved = closed.get(key, {})
+                anchor = families.get(assay, (assay,))
                 options = [(row["version_id"], row["snapshot"]["name"]) for row in profiles
-                           if row["snapshot"]["device_id"] == device_id and row["snapshot"]["assay_key"] == assay]
+                           if row["snapshot"]["device_id"] == device_id and row["snapshot"]["assay_key"] in anchor]
                 selected = int(lot["snapshot"]["profile_version_id"]) if lot else (options[0][0] if len(options) == 1 else 0)
                 if lot and selected not in {value[0] for value in options}:
                     options.insert(0, (selected, "Gespeichertes Prüfprofil"))
                 device = devices.get(device_id, {})
                 name = str(device.get("display_name") or f"{device_id} (unvollständig)")
+                counts = batch.counts(group, selected, saved) if batch else (len(group), 0, 0)
                 cases.append(QCLotCase(spec["path"], key, device_id, name, assay, kit_lot,
                     lot["state"] if lot else "unconfigured", int(lot["version_id"]) if lot else 0,
                     selected, tuple(options), str(lot["snapshot"].get("start_date") or "") if lot else "",
-                    " / ".join(dict.fromkeys(row["_assay_name"] for row in named
-                        if (row.get("device_id"), row.get("assay_key"), row.get("lot_id")) == (device_id, assay, kit_lot))) or "Assayname fehlt"))
+                    " / ".join(dict.fromkeys(row["_assay_name"] for row in group)) or "Assayname fehlt",
+                    *counts, saved.get("created_at_utc", ""), saved.get("actor", ""), saved.get("version_id", 0)))
             return tuple(cases)
         except QualityControlError as exc:
             raise QualityControlApplicationError(str(exc)) from exc
+
+    def _qc_families(self):
+        try:
+            active = RuleSuiteController(self._project_root).list_inventory(kind="active")
+        except (OSError, ValueError, RuntimeError):
+            # A missing catalog is never evidence of a shared test.
+            return {}
+        return {key: entry.manufacturer_keys for entry in active if getattr(entry, "valid", False)
+                for key in entry.manufacturer_keys}
+
+    def _qc_binding(self, case, spec, profile):
+        if case.version_id:
+            saved = get_lot(spec, case.lot_key)
+            if saved["snapshot"]["profile_version_id"] == profile:
+                return (case.assay_key, saved["snapshot"]["source_manifest"]["profile_snapshot"]["assay_key"])
+        return self._qc_families().get(case.assay_key, (case.assay_key,))
 
     def _qc_case_store(self, case: QCLotCase) -> dict[str, str]:
         try:
@@ -265,7 +293,8 @@ class ResultsController:
         if selected not in {value[0] for value in case.profile_options}:
             raise QualityControlApplicationError("Bitte ein passendes Prüfprofil wählen.")
         try:
-            manifest = get_lot_sources(spec, profile_version_id=selected, kit_lot=case.kit_lot)
+            manifest = get_lot_sources(spec, profile_version_id=selected, kit_lot=case.kit_lot,
+                assay_key=case.assay_key, test_keys=self._qc_binding(case, spec, selected))
             if (manifest["device_id"], manifest["assay_key"]) != (case.device_id, case.assay_key):
                 raise QualityControlApplicationError("Das Profil gehört zu einem anderen Gerät oder Assay.")
             lot = get_lot(spec, case.lot_key) if case.version_id else None
@@ -284,10 +313,12 @@ class ResultsController:
             context = MutationContext(operator_initials, request_id)
             if case.state == "unconfigured":
                 return open_lot(spec, profile_version_id=case.profile_version_id, kit_lot=case.kit_lot,
+                    assay_key=case.assay_key, test_keys=self._qc_binding(case, spec, case.profile_version_id),
                     expected_source_token=detail.source_manifest["source_token"], sd_references=sd_references, context=context)
             if case.state != "open":
                 raise QualityControlApplicationError("Die Charge ist abgeschlossen. Bitte zuerst ausdrücklich wieder öffnen.")
             return configure_lot(spec, case.lot_key, expected_version_id=case.version_id,
+                test_keys=self._qc_binding(case, spec, case.profile_version_id),
                 profile_version_id=case.profile_version_id, expected_source_token=detail.source_manifest["source_token"],
                 sd_references=sd_references, context=context)
         except QualityControlError as exc:
@@ -344,7 +375,8 @@ class ResultsController:
                     raise QualityControlApplicationError("Diese gespeicherte Analysefassung kann nicht als Diagramm angezeigt werden; der originale PDF-Nachweis bleibt exportierbar.")
                 return QCAnalysisView(case, analysis.model_json, analysis.model_sha256, archived_id, evidence["pdf_sha256"])
             current = self._qc_current_lot(case, spec)
-            manifest = get_lot_sources(spec, profile_version_id=case.profile_version_id, kit_lot=case.kit_lot)
+            manifest = get_lot_sources(spec, profile_version_id=case.profile_version_id, kit_lot=case.kit_lot,
+                assay_key=case.assay_key, test_keys=self._qc_binding(case, spec, case.profile_version_id))
             references = current["snapshot"]["sd_references"] if current else {}
             if manifest["source_token"] != detail.source_manifest["source_token"] or references != detail.sd_references:
                 raise QualityControlApplicationError("Messwerte, Validierungen oder Referenzen wurden geändert. Bitte neu laden.")
@@ -376,7 +408,8 @@ class ResultsController:
                 if ((case.device_id, case.assay_key) != (detail.case.device_id, detail.case.assay_key)
                         or case.kit_lot == detail.case.kit_lot or case.store_path != spec["path"]):
                     continue
-                manifest = get_lot_sources(spec, profile_version_id=detail.case.profile_version_id, kit_lot=case.kit_lot)
+                manifest = get_lot_sources(spec, profile_version_id=detail.case.profile_version_id, kit_lot=case.kit_lot,
+                    assay_key=case.assay_key, test_keys=self._qc_binding(detail.case, spec, detail.case.profile_version_id))
                 if (manifest["included"] and source["included"] and manifest["start_date"] > source["start_date"]
                         and max(point["measured_at"] for point in manifest["included"]) > max(point["measured_at"] for point in source["included"])):
                     result.append(QCLotDetail(replace(case, profile_version_id=detail.case.profile_version_id,
@@ -385,23 +418,24 @@ class ResultsController:
         except QualityControlError as exc:
             raise QualityControlApplicationError(str(exc)) from exc
 
-    def close_qc_lot(self, detail: QCLotDetail, analysis_view: QCAnalysisView, witness: QCLotDetail, *,
+    def close_qc_lot(self, detail: QCLotDetail, analysis_view: QCAnalysisView, witness: QCLotDetail | None = None, *,
                      operator_initials: str, request_id: str) -> dict[str, Any]:
         case = detail.case
         spec = self._qc_case_store(case)
-        self._qc_case_store(witness.case)
-        if (case.state != "open" or analysis_view.evidence_lot_version_id is not None or analysis_view.case != case
-                or (witness.case.device_id, witness.case.assay_key) != (case.device_id, case.assay_key)
-                or witness.case.kit_lot == case.kit_lot or witness.case.profile_version_id != case.profile_version_id):
-            raise QualityControlApplicationError("Bitte eine aktuelle offene Auswertung und eine passende neuere Folgecharge wählen.")
+        if case.state != "open" or analysis_view.evidence_lot_version_id is not None or analysis_view.case != case:
+            raise QualityControlApplicationError("Bitte eine aktuelle offene Auswertung wählen.")
+        if detail.source_manifest["excluded"] or not detail.source_manifest["included"]:
+            raise QualityControlApplicationError("Abschluss gesperrt: Bitte offene oder unvollständige Messungen klären.")
         try:
-            self._qc_current_lot(case, spec)
-            self._qc_current_lot(witness.case, spec)
-            witness_now = get_lot_sources(spec, profile_version_id=case.profile_version_id, kit_lot=witness.case.kit_lot)
-            if witness_now["source_token"] != witness.source_manifest["source_token"]:
-                raise QualityControlApplicationError("Die Werte der Folgecharge wurden geändert. Bitte neu laden.")
-            if not witness_now["included"] or witness_now["start_date"] <= detail.source_manifest["start_date"]:
-                raise QualityControlApplicationError("Die Folgecharge braucht ein strikt neueres ältestes Messdatum.")
+            current = self._qc_current_lot(case, spec)
+            if current["snapshot"]["profile_version_id"] != case.profile_version_id:
+                raise QualityControlApplicationError("Bitte das gewählte Prüfprofil zuerst für die Charge speichern.")
+            if witness:
+                self._qc_case_store(witness.case)
+                if (witness.case.device_id, witness.case.assay_key, witness.case.profile_version_id) != (
+                        case.device_id, case.assay_key, case.profile_version_id):
+                    raise QualityControlApplicationError("Die Folgecharge gehört zu einem anderen Test oder Gerät.")
+                self._qc_current_lot(witness.case, spec)
             expected = self.get_qc_analysis(detail)
             if expected.model_sha256 != analysis_view.model_sha256 or expected.model_json != analysis_view.model_json:
                 raise QualityControlApplicationError("Die angezeigte Auswertung ist veraltet. Bitte neu laden.")
@@ -410,10 +444,9 @@ class ResultsController:
             # Expensive rendering happens before any QC write transaction.
             report = render_analysis_pdf(analysis)
             self._qc_case_store(case)
-            self._qc_case_store(witness.case)
             return close_lot(spec, case.lot_key, expected_version_id=case.version_id,
-                expected_source_token=detail.source_manifest["source_token"], witness_kit_lot=witness.case.kit_lot,
-                expected_witness_source_token=witness.source_manifest["source_token"], analysis_model=model,
+                expected_source_token=detail.source_manifest["source_token"], witness_kit_lot=witness.case.kit_lot if witness else "",
+                expected_witness_source_token=witness.source_manifest["source_token"] if witness else "", analysis_model=model,
                 pdf_bytes=report.pdf_bytes, pdf_sha256=report.pdf_sha256, algorithm_id=model["algorithm_id"],
                 renderer_id=report.renderer_id, context=MutationContext(operator_initials, request_id))
         except QualityControlError as exc:
@@ -513,6 +546,21 @@ class ResultsController:
             validation_index=index,
         )
 
+    def list_skipped_imports(self, *, store_path):
+        from src.qualitycontrol.api import skipped_imports
+        from src.jobcontroller.api import verify_completed_job
+        spec = self._capture_store(store_path)
+        rows = []
+        for saved in skipped_imports(spec):
+            receipt = verify_completed_job(self._project_root, saved["digest"][:16],
+                expected_sha256=saved["digest"], expected_pdf_path=saved["path"],
+                store_path=spec["path"], device_id=saved["device"])
+            rows.append(dict(file=Path(saved["path"]).name, device=saved["device"], date=saved["stamp"],
+                status=("Vollständig übersprungen" if receipt.get("fully_skipped") else
+                        "Teilweise übersprungen" if receipt.get("skipped") else "Import prüfen"),
+                assays=[s["assay_name"] for s in saved["sections"]]))
+        return rows
+
     def _monthly_reader(self, spec, context_guard=None):
         from .monthly_evidence import read_archive_evidence
         def read(paths):
@@ -536,11 +584,11 @@ class ResultsController:
             store_path=spec["path"], cutoff=cutoff, res_assignments=res_assignments, without_res=without_res,
             evidence_reader=self._monthly_reader(spec, context_guard))
 
-    def commit_monthly_archive(self, preview, *, selected_group_ids=None, res_assignments=None, without_res=(), operator_initials="", context_guard=None):
+    def commit_monthly_archive(self, preview, *, selected_group_ids=None, res_assignments=None, without_res=(), operator_initials="", context_guard=None, confirmed_skips=()):
         from src.ingestion.api import commit_monthly_archive
         from .monthly_evidence import read_archive_evidence
         spec = self._capture_store(preview.store_path)
-        return commit_monthly_archive(self._project_root, preview, selected_group_ids=selected_group_ids,
+        return commit_monthly_archive(self._project_root, preview, selected_group_ids=selected_group_ids, confirmed_skips=confirmed_skips,
             res_assignments=res_assignments, without_res=without_res, operator_initials=operator_initials,
             evidence_reader=self._monthly_reader(spec, context_guard))
 
@@ -1436,6 +1484,7 @@ def _group_report_assays(
             occurrences.append(
                 ReportRunOccurrence(
                     run_id=run_key,
+                    without_statistics=not eligible_for_statistics(row),
                     lot_id=str(row.get("lot_id") or ""),
                     charge=str(row.get("charge") or row.get("lot_id") or ""),
                     device_id=str(row.get("device_id") or ""),

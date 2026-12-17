@@ -34,6 +34,7 @@ class Archive:
         return dict(ticket=self.ticket, groups=[
             dict(id=g.group_id, plate=g.plate, date=g.measured_date, target=g.target_dir,
                  choice=self.choices[g], standalone=all(s.kind=="res" for s in g.sources),
+                 skipped=[Path(p).name for p in getattr(g, "skipped_pdfs", ())],
                  eligible=g.eligible, reasons=g.reasons, files=[
                      dict(id=ids.get(s.path), file=Path(s.path).name, kind=s.kind,
                           exception=s.path in g.no_res_sources, assigned=s.path in self.assignments,
@@ -78,6 +79,7 @@ class Archive:
             self.ticket = ""
             return len(self.ws.s.results.commit_monthly_archive(self.plan,
                 selected_group_ids=selected, res_assignments=dict(self.assignments),
+                confirmed_skips=tuple(args.get("confirmedSkips", ())),
                 without_res=tuple(self.exceptions), operator_initials=self.ws.initials, context_guard=self.valid))
         pdf = self.pdfs.get(args.get("pdf"))
         if pdf and action == "archiveAssign" and selection:

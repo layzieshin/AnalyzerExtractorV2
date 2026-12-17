@@ -28,7 +28,7 @@
       },
       {
         "key": "TEST",
-        "regex": "Test:[^\\n]*?\\\\\\s*([^\\\\/]+\\.asy)\\s*\\(",
+        "regex": "Test:[^\\n]*?[\\\\/]([^\\\\/]+\\.asy)\\s*\\(",
         "required": true
       },
       {
@@ -38,16 +38,96 @@
       },
       {
         "key": "HALTBARKEIT",
-        "regex": "\\bBuffer\\b[^\\n]*?(\\d+(?:[\\.,]\\d+)?)",
-        "required": true,
-        "search_from": {
-          "line": 5
-        }
+        "regex": "Kit\\s+E[0-9A-Za-z]+\\s+(\\d{6})",
+        "required": true
       },
       {
         "key": "VALIDATION",
-        "regex": "(Validationskriterien\\s+(?:nicht\\s+)?erf(?:ü|ue)llt)",
-        "required": true
+        "regex": "(Validationskriterien\\s+(?:nicht\\s+)?erfüllt)",
+        "required": true,
+        "search_from": {
+          "line": 0
+        }
+      },
+      {
+        "key": "C1_SOLL",
+        "regex": "\\bC1\\b[^\\n]*?(\\d+(?:[\\.,]\\d+)?)\\s*O\\.D\\.",
+        "required": false,
+        "search_from": {
+          "line": 6
+        }
+      },
+      {
+        "key": "C1_IST",
+        "regex": "\\bC1\\b[^\\n]*?(\\S+)",
+        "required": false,
+        "search_from": {
+          "after": "Kombinierter\\ Bericht"
+        }
+      },
+      {
+        "key": "PCS1_LOW",
+        "regex": "\\bPCS1\\b[^\\n]*?(\\d+(?:[\\.,]\\d+)?)\\s*\\-",
+        "required": false,
+        "search_from": {
+          "line": 7
+        }
+      },
+      {
+        "key": "PCS1_HIGH",
+        "regex": "\\bPCS1\\b[^\\n]*?\\-\\s*(\\d+(?:[\\.,]\\d+)?)",
+        "required": false,
+        "search_from": {
+          "line": 7
+        }
+      },
+      {
+        "key": "PCS1_SOLL",
+        "regex": "\\bPCS1\\b[^\\n]*?(?<![\\d.,])((?=[\\d.,]{1,3}(?![\\d.,]))\\d+(?:[\\.,]\\d+)?)(?![\\d.,])",
+        "required": false,
+        "search_from": {
+          "line": 7
+        }
+      },
+      {
+        "key": "NCS1_LOW",
+        "regex": "\\bNCS1\\b[^\\n]*?(\\d+(?:[\\.,]\\d+)?)\\s*\\-",
+        "required": false,
+        "search_from": {
+          "line": 7
+        }
+      },
+      {
+        "key": "NCS1_HIGH",
+        "regex": "\\bNCS1\\b[^\\n]*?\\-\\s*(\\d+(?:[\\.,]\\d+)?)",
+        "required": false,
+        "search_from": {
+          "line": 7
+        }
+      },
+      {
+        "key": "NCS1_SOLL",
+        "regex": "\\bNCS1\\b[^\\n]*?(?<![\\d.,])((?=[\\d.,]{1,3}(?![\\d.,]))\\d+(?:[\\.,]\\d+)?)(?![\\d.,])",
+        "required": false,
+        "search_from": {
+          "line": 7
+        }
+      },
+      {
+        "key": "NCS1_IST",
+        "regex": "\\bNCS1\\b[^\\n]*?(\\S+)\\s*\\-",
+        "required": false,
+        "search_from": {
+          "after": "Kombinierter\\ Bericht"
+        }
+      },
+      {
+        "key": "PCS1_IST",
+        "regex": "\\bPCS1\\b[^\\n]*?(\\S+)\\s*\\+",
+        "required": false,
+        "search_from": {
+          "after": "Kombinbierter\\ Bericht"
+        }
       }
     ],
     "dedupe_fields": []
@@ -62,8 +142,18 @@
       "PLATTE": "PLATTE",
       "TEST": "TEST",
       "CHARGE": "CHARGE",
-      "HALTBARKEIT": "HALTBARKEIT",
-      "VALIDATION": "VALIDATION"
+      "HALTBARKEIT": "Haltbarkeit",
+      "VALIDATION": "VALIDATION",
+      "C1_SOLL": "C1_SOLL",
+      "C1_IST": "C1_IST",
+      "PCS1_LOW": "PCS1_LOW",
+      "PCS1_HIGH": "PCS1_HIGH",
+      "PCS1_SOLL": "PCS1_SOLL",
+      "NCS1_LOW": "NCS1_LOW",
+      "NCS1_HIGH": "NCS1_HIGH",
+      "NCS1_SOLL": "NCS1_SOLL",
+      "NCS1_IST": "NCS1_IST",
+      "PCS1_IST": "PCS1_IST"
     }
   }
 }

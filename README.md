@@ -1,8 +1,13 @@
 # PDF Ergebnis-Extractor (Projekt)
 
-- Projektversion: **2.6.3** · [Windows-Setup und portable Alternative](docs/WEBVIEW_PILOT.md)
+- Projektversion: **2.7.0** · [Windows-Setup und portable Alternative](docs/WEBVIEW_PILOT.md)
 
-Für das Update von 2.6.2 das Setup ausführen und denselben Datenordner wählen.
+**Statistik**: Offene Chargen prüfen, ohne Folgecharge abschließen und gespeicherte PDFs
+im Archiv aufrufen. Unter **Statistik → Prüfprofile** ein Profil pro Test und Gerät anlegen.
+**RuleSuite → Verarbeitung** steuert die Teilnahme neuer Importe. Die Standardregeln
+umfassen 21 Tests mit 30 Herstellerkennungen.
+
+Für das Update von 2.6.3 das Setup ausführen und denselben Datenordner wählen.
 Fehlgeschlagene Berichte nach dem Update unter **Diagnose → Erneut versuchen** einzeln neu verarbeiten.
 
 Update von 2.4.1: Alle Instanzen schließen und den bisherigen Programm- und Datenbestand sichern.
@@ -220,7 +225,8 @@ Editor-Funktionen (Auszug):
 
 - Inventar als Startseite und responsiver Arbeitsbereich: Feldliste links, Feldeinstellungen in der Mitte, Test-PDF und Prüfergebnis rechts (bei wenig Platz darunter)
 - Geführter Anlage-Wizard, Regex-Bibliothek, Markierungs-Ansicht, Undo/Redo und Auto-Save; seltene Funktionen unter `Regeldetails`
-- **Regel testen** prüft genau einen gewählten Testbericht mit dem aktuellen Entwurf und sucht automatisch eine geeignete zweite lokale PDF. Die extrahierten Feldwerte und beide Prüfergebnisse werden angezeigt; der Test schreibt keine Ergebnisse.
+- **Neue Kennung**: Fehlt im Bericht eine zum Entwurf gehörende Kennung, zeigt der WebView-Editor bei genau einem namensgleichen Abschnitt mit unbekannter Kennung dessen Text und Treffer als Vorschau. Bei mehreren gleichnamigen aktiven Regeln die Zielregel wählen. **Kennung prüfen** testet die aktive Regel an der PDF und den Quellen eines ggf. offenen Falls. Nur **Kennung dauerhaft zuordnen** ergänzt die Kennung. Dabei werden weder der Entwurf aktiviert noch Berichte importiert. Offene Importe anschließend unter **Änderungen** erneut verarbeiten. Bei abweichendem Layout kann dort weiterhin eine eigene Variante angelegt werden.
+- **Regel prüfen** testet den Entwurf und sucht automatisch eine zweite lokale PDF. Über **Zweit-PDF: Auto** im WebView-Editor oder **Zweit-PDF auswählen** im Prüfergebnis kann man stattdessen eine bestimmte Datei prüfen. **Wieder automatisch** hebt diese Auswahl auf. Die zweite PDF muss andere Dateiinhalte und einen passenden Assayabschnitt haben. Bereits zugeordnete weitere Kennungen derselben Regel sind möglich. Eine ungültige Auswahl wird nicht als fehlende automatische Quelle behandelt. Der Test zeigt beide Ergebnisse an, ohne Messwerte abzuspeichern.
 - Fehlt eine geeignete zweite PDF, bleibt **Einmal geprüft – Zweitprüfung noch offen** gelb sichtbar; eine ausdrückliche Aktivierung ist trotzdem möglich. Fehler der Erstprüfung oder einer geeigneten Zweitprüfung blockieren die Aktivierung. Änderungen am Entwurf oder an der PDF-Auswahl erfordern einen neuen Test; aktiviert wird niemals automatisch.
 - **Entwurf verwerfen** entfernt nach einer einzigen Bestätigung nur den konkret gewählten gespeicherten Entwurf und seinen eigenen Prüfnachweis, auch wenn dieselbe Kennung bereits aktiv ist. Ungespeicherte Eingaben dieses Entwurfs gehen dabei ebenfalls verloren; bei Abbrechen bleibt beides erhalten. Aktive Regeln, Index, Historie und Papierkorb bleiben unverändert.
 - Textvorschau, Regeltest und neuer Import trennen denselben eindeutig erkannten PDF-Abschnitt anhand der Herstellerkennung (unabhängig von deren Groß-/Kleinschreibung und vom frei gewählten Anzeigenamen). Mehr-Assay-Berichte bleiben getrennt. Ältere V2-Prüfnachweise ohne diese Abschnittsbindung oder nach einer relevanten Änderung bekannter Sonderkennungen müssen neu geprüft werden; gespeicherte Regeln, Ergebnisse und Archiv-PDFs werden nicht verändert.

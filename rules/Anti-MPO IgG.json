@@ -7,6 +7,16 @@
   "extract_rules": {
     "fields": [
       {
+        "key": "VALIDATION",
+        "regex": "(Validationskriterien\\s+(?:nicht\\s+)?erf(?:ü|ue)llt)",
+        "required": true
+      },
+      {
+        "key": "TEST",
+        "regex": "Test:[^\\n]*?\\\\\\s*([^\\\\/]+\\.asy)\\s*\\(",
+        "required": false
+      },
+      {
         "key": "PLATTE",
         "regex": "Plattenname:\\s*(.+?)\\s+Zeit:",
         "required": true
@@ -25,11 +35,6 @@
         "key": "ANWENDER",
         "regex": "Anwender:\\s*([^\\s]+)",
         "required": true
-      },
-      {
-        "key": "TEST",
-        "regex": "Test:[^\\n]*?\\\\\\s*([^\\\\/]+\\.asy)\\s*\\(",
-        "required": false
       },
       {
         "key": "CHARGE",
@@ -147,11 +152,6 @@
         "search_from": {
           "line": 9
         }
-      },
-      {
-        "key": "VALIDATION",
-        "regex": "(Validationskriterien\\s+(?:nicht\\s+)?erf(?:ü|ue)llt)",
-        "required": true
       },
       {
         "key": "NCQ1_SOLL",

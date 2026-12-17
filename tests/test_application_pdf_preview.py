@@ -32,7 +32,8 @@ def test_rule_pdf_text_and_image_parse_exact_bounded_snapshots_not_live_aba_path
     live.write_bytes(b"source-A")
     expected = hashlib.sha256(b"source-A").hexdigest()
     parsed, rendered = [], []
-    def text(_root, path, _key, _name, *, draft_path, strict):
+    def text(_root, path, _key, _name, *, draft_path, strict, editor_preview):
+        assert editor_preview is True
         assert strict and Path(path) != live and Path(path).read_bytes() == b"source-A"
         live.write_bytes(b"source-B")
         parsed.append(Path(path).read_bytes())

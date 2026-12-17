@@ -537,6 +537,7 @@ class RuleSuite:
         *,
         strict: bool = False,
         known_assay_keys: List[str] | None = None,
+        editor_preview: bool = False,
     ) -> Dict[str, Any]:
         root = Path(project_root)
         doc = parse(pdf_path)
@@ -561,6 +562,7 @@ class RuleSuite:
 
         descriptors = [AssayDescriptor(assay_key=assay_key, assay_name=use_assay_name)]
         header = None
+        identity = None
         if strict:
             known = load_known_assay_keys(str(index_path)) if known_assay_keys is None else set(known_assay_keys)
             if known is None:
@@ -576,6 +578,15 @@ class RuleSuite:
                 members = [row for row in sections if row.assay_key in group]
                 if len(members) == 1:
                     selected = members[0].assay_key
+                elif not members and editor_preview:
+                    # The splitter alone establishes the section. Name equality can
+                    # expose it for editing, never as proof or as an import mapping.
+                    from .identity_cases import _name_key, editor_candidates
+                    matches = [row for row in sections if _name_key(row.assay_name) == _name_key(use_assay_name)]
+                    if len(matches) == 1 and matches[0].assay_key not in known:
+                        selected = matches[0].assay_key
+                        identity = {"key": selected, "name": matches[0].assay_name,
+                                    "targets": editor_candidates(root, matches[0].assay_name)}
             assay_block, header = self._authoring_context(norm_lines, selected, sections=sections)
             detected = [section.assay_key for section in sections if section.assay_key in known]
         else:
@@ -591,6 +602,7 @@ class RuleSuite:
             "detected_assays": detected,
             "normalized_text": norm_text,
             "assay_block": assay_block,
+            **({"identity": identity} if identity else {}),
             **({"assay_header": header} if strict else {}),
         }
 

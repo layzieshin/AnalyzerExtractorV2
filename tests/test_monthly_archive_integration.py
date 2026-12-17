@@ -8,7 +8,7 @@ import pytest
 from src.application.api import DesktopSettings, ExtractionController, ResultsController
 
 
-def _flow(root, *, validate=True, combined=True, header_aliases=False):
+def _flow(root, *, validate=True, combined=True, header_aliases=False, modes=None):
     incoming = root / "Result"
     incoming.mkdir()
     rules = root / "rules"
@@ -51,6 +51,14 @@ def _flow(root, *, validate=True, combined=True, header_aliases=False):
     res.write_bytes(b"synthetic RES, do not interpret contents")
     store = root / "results.sqlite3"
     settings = DesktopSettings("sqlite", str(store), watch_input_path=str(incoming), watch_backup_path=str(incoming))
+    if modes:
+        from src.qualitycontrol.api import MutationContext, save_inventory, save_processing_policy
+        spec = {"driver": "sqlite", "path": str(store)}
+        save_inventory(spec, {"default_device_id": "dev", "devices": [
+            {"device_id": "dev", "display_name": "Testgerät", "serial_number": "TEST"}]},
+            expected_version_id=0, context=MutationContext("MK", "inventory"))
+        for test, mode in modes.items():
+            save_processing_policy(spec, test, mode, {}, expected_version=0, context=MutationContext("MK", test))
     extraction = ExtractionController(root, settings_provider=lambda: settings)
     assert extraction.enqueue_manual_pdfs(tuple(str(path) for path in paths)).queued == len(paths)
     for _ in paths:
@@ -58,12 +66,37 @@ def _flow(root, *, validate=True, combined=True, header_aliases=False):
         assert result.submit_status == result.queue_status == "DONE", result.message
     results = ResultsController(root, settings_provider=lambda: settings)
     cases = results.list_open_validation_cases()
-    assert len(cases) == (4 if combined else 2)
+    assert len(cases) == (4 if combined else 2) - list((modes or {}).values()).count("skip")
     if validate:
         for case in cases:
             results.validate_report_run(case.report_id, case.run_id, "MK", expected_selection_token=case.selection_token,
                                         store_path=str(store))
     return incoming, store, results, paths, res
+
+
+def test_only_skipped_no_artificial_runs_or_silent_archive(tmp_path):
+    incoming, store, results, paths, res = _flow(tmp_path, combined=False, modes={"(1111)": "skip", "(2222)": "skip"})
+    assert not results.list_qc_lots()
+    rows = results.list_skipped_imports(store_path=str(store))
+    assert len(rows) == 2 and all(r["status"] == "Vollständig übersprungen" for r in rows)
+    group, = results.preview_monthly_archive(cutoff="2026-11-25").groups
+    assert group.eligible and len(group.skipped_pdfs) == 2, group.reasons
+
+
+def test_processing_modes_and_explicit_skip_confirmation(tmp_path):
+    from src.ingestion.api import MonthlyArchiveError
+    incoming, store, results, paths, res = _flow(tmp_path, modes={
+        "(1111)": "skip", "(2222)": "extract", "(3333)": "skip"})
+    assert [case.assay_key for case in results.list_qc_lots()] == ["(4444)"]
+    plan = results.preview_monthly_archive(cutoff="2026-11-25")
+    group, = plan.groups
+    assert group.eligible, group.reasons
+    assert group.skipped_pdfs == (str(paths[0]),)
+    with pytest.raises(MonthlyArchiveError, match="bestätigt"):
+        results.commit_monthly_archive(plan)
+    assert res.exists() and all(path.exists() for path in paths)
+    results.commit_monthly_archive(plan, confirmed_skips=[group.group_id], operator_initials="MK")
+    assert not res.exists() and not any(path.exists() for path in paths)
 
 
 def test_real_three_pdf_four_result_plate_previews_without_writes_and_archives(tmp_path):

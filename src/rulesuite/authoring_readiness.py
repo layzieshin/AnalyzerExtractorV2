@@ -381,16 +381,34 @@ def _create_authoring_proof_v2(root_path: str, key: str, draft_path: str, pdf_pa
                 for source in sources():
                     if source.get("local") is not True:
                         continue
+                    manual = source.get("kind") == "manual_pdf"
+                    # Skipping an ineligible automatic candidate is fine. Skipping
+                    # an explicit choice would incorrectly permit one-PDF activation.
+                    if manual:
+                        proof["secondary"] = {"status": "failed", "path": source["path"], "data": {},
+                                              "message": "Zweit-PDF fehlt oder wurde geändert. Bitte neu auswählen."}
+                        if not source.get("sha256"):
+                            proof["secondary"]["message"] = "Zweit-PDF nicht lesbar oder zu groß. Bitte neu auswählen."
+                            break
                     try:
                         candidate = _require_pdf(str(source.get("path") or ""), "secondary_pdf")
                         candidate_bytes = candidate.read_bytes()
                     except (OSError, AuthoringReadinessError):
+                        if manual:
+                            break
                         continue
                     candidate_hash = hashlib.sha256(candidate_bytes).hexdigest()
                     if candidate_hash == proof["primary"]["sha256"] or candidate_hash != source.get("sha256"):
+                        if manual:
+                            if candidate_hash == proof["primary"]["sha256"]:
+                                proof["secondary"]["message"] = "Die beiden PDFs sind inhaltsgleich. Bitte eine andere wählen."
+                            break
                         continue
                     outcome = evaluate(candidate, candidate_bytes, "secondary", proof["primary"]["assay_header"])
                     if outcome.get("incompatible"):
+                        if manual:
+                            proof["secondary"]["message"] = "Kein eindeutiger Abschnitt dieses Assays in der Zweit-PDF."
+                            break
                         continue
                     allowed_source_fields = ("kind", "path", "original_path", "sha256", "ingestion_id", "job_id", "report_id", "run_id",
                                              "store_path", "selection_token", "revision_id", "ruleset_file", "ruleset_sha256",

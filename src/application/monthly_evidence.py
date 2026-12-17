@@ -10,6 +10,7 @@ from pathlib import Path
 from src.ingestion.api import hash_stable_pdf, resolve_current_path
 from src.jobcontroller.api import inspect_pdf_archive_identity, verify_completed_job
 from src.resultstore.api import list_result_runs
+from src.qualitycontrol.api import skip_receipt, skipped_imports
 
 
 def _date(value):
@@ -68,24 +69,32 @@ def read_archive_evidence(controller, spec, paths, *, pdf_reader=inspect_pdf_arc
             if not path.is_file():
                 origin_rows = [(row, original) for row, original in originals if Path(str(original.get("pdf_path") or "")).resolve() == path.resolve()]
                 if not origin_rows:
-                    raise ValueError("Ursprünglicher Import für Wiederaufnahme fehlt.")
+                    restored = [s for s in skipped_imports(spec) if Path(s["path"]).resolve() == path.resolve()]
+                    if len(restored) != 1:
+                        raise ValueError("Ursprünglicher Import für Wiederaufnahme fehlt.")
+                    origin_rows = [(None, {"job_id": restored[0]["digest"][:16], "pdf_path": restored[0]["path"]})]
                 original = origin_rows[0][1]
                 path = Path(resolve_current_path(controller.project_root, original["job_id"], original["pdf_path"]).current_pdf_path)
             digest, _, _ = hash_stable_pdf(path)
             matches = [(row, original) for row, original in originals if original.get("pdf_sha256") == digest]
             known = {str(original["assay_key"]) for _, original in matches}
+            skip = skip_receipt(spec, digest)
+            if skip:
+                known.update(item["assay_key"] for item in skip["sections"])
             identity = pdf_reader(str(path), expected_sha256=digest, known_assay_keys=known, project_root=controller.project_root)
             proof = {**identity, "eligible": False, "run_ids": [], "validations": []}
             result[raw_path] = proof
             if identity.get("error"):
                 raise ValueError(identity["error"])
-            if not matches:
+            if not matches and not skip:
                 raise ValueError("PDF ist nicht vollständig importiert.")
             jobs = {(str(original.get("job_id") or ""), str(original.get("pdf_path") or ""), str(original.get("device_id") or "")) for _, original in matches}
+            if skip:
+                jobs.add((digest[:16], skip["path"], skip["device"]))
             if len(jobs) != 1:
                 raise ValueError("Importquelle oder Gerät ist mehrdeutig.")
             job, original_path, device = next(iter(jobs))
-            proof["origin_context"] = _origin_context(matches[0][1])
+            proof["origin_context"] = _origin_context({"device_id": device, "pdf_path": original_path})
             location = resolve_current_path(controller.project_root, job, original_path)
             if location.path_status == "ambiguous" or Path(location.current_pdf_path).resolve() != path.resolve():
                 raise ValueError("PDF gehört nicht zum eindeutigen gespeicherten Importort.")
@@ -95,7 +104,13 @@ def read_archive_evidence(controller, spec, paths, *, pdf_reader=inspect_pdf_arc
                 raise ValueError("Verarbeitung oder Duplikatklärung ist noch offen.")
             if set(completion["run_ids"]) != {int(row["id"]) for row, _ in matches}:
                 raise ValueError("Nachweis umfasst nicht jedes erwartete Ergebnis.")
-            if sorted(str(original["assay_key"]).casefold() for _, original in matches) != sorted(identity["assay_keys"]):
+            accounted = [str(original["assay_key"]).casefold() for _, original in matches]
+            if skip:
+                if not completion.get("skipped"):
+                    raise ValueError("Nachweis der übersprungenen Abschnitte fehlt.")
+                accounted.extend(key.casefold() for key in completion["skipped"])
+                proof.update(skip_receipt=skip, fully_skipped=completion["fully_skipped"])
+            if sorted(accounted) != sorted(identity["assay_keys"]):
                 raise ValueError("In der PDF sind nicht vollständig importierte Assays enthalten.")
             for row, original in matches:
                 validation = _validated_row(row, index)

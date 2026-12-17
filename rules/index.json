@@ -2,10 +2,6 @@
   "version": "1.0",
   "assays": [
     {
-      "assay_key": "(6bd7)",
-      "ruleset_file": "25-OH Vitamin D.json"
-    },
-    {
       "assay_key": "(c4d1)",
       "ruleset_file": "Anti-PR3-hn-hr IgG.json"
     },
@@ -33,11 +29,17 @@
     },
     {
       "assay_key": "(4348)",
-      "ruleset_file": "Rheumatoid Factor IgG.json"
+      "ruleset_file": "Rheumatoid Factor IgG.json",
+      "additional_assay_keys": [
+        "(f5cd)"
+      ]
     },
     {
       "assay_key": "(bef1)",
-      "ruleset_file": "Rheumatoid Factor IgM.json"
+      "ruleset_file": "Rheumatoid Factor IgM.json",
+      "additional_assay_keys": [
+        "(0f0d)"
+      ]
     },
     {
       "assay_key": "(0437)",
@@ -60,7 +62,10 @@
     },
     {
       "assay_key": "(8750)",
-      "ruleset_file": "Anti-ENA PoolPlus IgG.json"
+      "ruleset_file": "Anti-ENA PoolPlus IgG.json",
+      "additional_assay_keys": [
+        "(3f54)"
+      ]
     },
     {
       "assay_key": "(0767)",
@@ -75,14 +80,6 @@
       "ruleset_file": "Anti-Chlamydia trachomatis IgA.json"
     },
     {
-      "assay_key": "(238a)",
-      "ruleset_file": "Anti-Chlamydia pneumoniae IgA.json"
-    },
-    {
-      "assay_key": "(c5fe)",
-      "ruleset_file": "Anti-Parvovirus B19 IgG.json"
-    },
-    {
       "assay_key": "(8fab)",
       "ruleset_file": "Anti-Parvovirus B19 IgM.json"
     },
@@ -94,8 +91,22 @@
       "assay_key": "(0753)",
       "ruleset_file": "Anti-ENA ProfilePlus 1 IgG.json",
       "additional_assay_keys": [
-        "(2d71)"
+        "(2d71)",
+        "(26e3)",
+        "(593c)"
       ]
+    },
+    {
+      "assay_key": "(6bd7)",
+      "ruleset_file": "25-OH Vitamin D.json"
+    },
+    {
+      "assay_key": "(238a)",
+      "ruleset_file": "Anti-Chlamydia pneumoniae IgA.json"
+    },
+    {
+      "assay_key": "(c5fe)",
+      "ruleset_file": "Anti-Parvovirus B19 IgG.json"
     }
   ]
 }

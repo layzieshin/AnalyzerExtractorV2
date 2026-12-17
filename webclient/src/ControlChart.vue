@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed,ref} from 'vue'
 import {dateTime,number,reason,status} from './statistics'
-const props=defineProps<{chart:any}>()
+const props=defineProps<{chart:any;compact?:boolean}>()
 const chart=props.chart,points:any[]=chart.points
 const sx=ref(chart.x_range.map(Number)),sy=ref(chart.y_range.map(Number))
 const lineX=(v:any)=>65+700*(Number(v)-sx.value[0])/(sx.value[1]-sx.value[0])
@@ -34,7 +34,7 @@ function drag(e:PointerEvent){
 </script>
 <template>
   <div v-if="point" class="chart">
-    <div class="bar"><h2>Levey-Jennings · {{chart.unit}}</h2>
+    <div v-if="!compact" class="bar"><h2>Levey-Jennings · {{chart.unit}}</h2>
       <div class="actions"><button aria-label="Verkleinern" @click="zoom(1.25)">−</button>
         <button aria-label="Vergrößern" @click="zoom(.8)">+</button>
         <button @click="sx=chart.x_range.map(Number);sy=chart.y_range.map(Number)">Zurücksetzen</button></div></div>
@@ -65,7 +65,7 @@ function drag(e:PointerEvent){
         </circle>
       </g>
     </svg>
-    <div class="pointInfo">
+    <div v-if="!compact" class="pointInfo">
       <div class="bar"><strong>{{dateTime(point.measured_at)}} · IST {{point.raw.IST}} / SOLL {{point.raw.SOLL}} · z {{number(point.z)}}</strong>
         <div class="actions"><button aria-label="Voriger Wert" :disabled="here===0" @click="here--">←</button>
           {{here+1}} / {{points.length}}<button aria-label="Nächster Wert" :disabled="here===points.length-1" @click="here++">→</button></div>

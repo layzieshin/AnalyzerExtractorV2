@@ -11,10 +11,11 @@ from datetime import datetime
 from collections.abc import Mapping
 from typing import Any
 
-from src.resultstore.api import list_result_runs
+from src.resultstore.api import list_result_runs, pending_duplicate_run_ids
 from src.resultvalidation.api import ResultValidationError, ValidationAmbiguousError, list_run_validations_readonly
 
 from .model import QCConfigurationError, QCStoreError, content_hash
+from .processing import eligible_for_statistics
 from .profiles import get_profile, list_profiles, parse_decimal, parse_measurement_date
 from .store import get_inventory, resolve_store_path
 
@@ -47,26 +48,55 @@ def _matches_validation(record: Any, row: dict[str, Any]) -> bool:
             and not row.get("result_revisions") and not row.get("pending_revision"))
 
 
-def get_lot_sources(store_spec: Mapping[str, Any], *, profile_version_id: int, kit_lot: str) -> dict[str, Any]:
+def get_lot_sources(store_spec: Mapping[str, Any], *, profile_version_id: int, kit_lot: str,
+                    assay_key: str | None = None, test_keys: tuple[str, ...] = ()) -> dict[str, Any]:
     profile = get_profile(store_spec, profile_version_id)
     inventory = get_inventory(store_spec)
     configuration = profile["snapshot"]
+    anchor = configuration["assay_key"]
+    actual = anchor if assay_key is None else assay_key
+    if actual != anchor and not {anchor, actual}.issubset(test_keys):
+        raise QCConfigurationError("Diese Herstellerkennung ist dem Test nicht zugeordnet.")
     separate_time = bool(configuration.get("measurement_time_field"))
     # Do not normalize kit-lot text: its exact extracted identity is the key.
     if not isinstance(kit_lot, str) or not kit_lot.strip():
         raise QCConfigurationError("Eine genaue extrahierte Kit-Charge ist erforderlich.")
     all_rows = list_result_runs(dict(store_spec), limit=None)["runs"]
-    rows = [row for row in all_rows if row.get("device_id") == configuration["device_id"]
-            and row.get("assay_key") == configuration["assay_key"] and row.get("lot_id") == kit_lot]
+    rows = [row for row in all_rows if eligible_for_statistics(row) and row.get("device_id") == configuration["device_id"]
+            and row.get("assay_key") == actual and row.get("lot_id") == kit_lot]
+    duplicates = pending_duplicate_run_ids(dict(store_spec))
     records, errors = _validations(store_spec, [int(row["id"]) for row in rows if row.get("id") is not None])
+    head = next((item["version_id"] for item in list_profiles(store_spec) if item["profile_id"] == profile["profile_id"]), 0)
+    population, included, excluded = _population(rows, configuration, inventory, records, errors, duplicates)
+    manifest = {"manifest_version": "qc-sources-v1", "store_path": str(resolve_store_path(store_spec)),
+                "device_id": configuration["device_id"], "assay_key": actual, "kit_lot": kit_lot,
+                "inventory_version_id": inventory["version_id"], "inventory_hash": content_hash(inventory["snapshot"]),
+                "profile_version_id": profile["version_id"], "profile_head_version_id": head,
+                "profile_hash": content_hash(configuration), "profile_snapshot": configuration,
+                "inventory_snapshot": inventory["snapshot"], "population": population,
+                "included": sorted(included, key=lambda point: (point["measured_at"], point["run_id"], point["control_id"])),
+                "excluded": sorted(excluded, key=lambda point: (point["run_id"], point["control_id"])),
+                "included_count": len(included), "excluded_count": len(excluded), "population_count": len(population),
+                "start_date": min((point["measured_at"] for point in included), default=None)}
+    manifest["order_is_explicit"] = bool(any(part in configuration["measurement_date_format"] for part in ("%H", "%M", "%S")))
+    if separate_time:
+        manifest["order_is_explicit"] = True
+    manifest["equal_time_order_unavailable"] = len({(point["control_id"], point["measured_at"]) for point in included}) < len(included)
+    manifest["source_token"] = content_hash(manifest)
+    return manifest
+
+
+def _population(rows, configuration, inventory, records, errors, duplicates):
+    separate_time = bool(configuration.get("measurement_time_field"))
     device = next((row for row in inventory["snapshot"]["devices"] if row["device_id"] == configuration["device_id"]), None)
     inventory_usable = bool(inventory["version_id"] and device and device["active"] and not device["incomplete"])
-    head = next((item["version_id"] for item in list_profiles(store_spec) if item["profile_id"] == profile["profile_id"]), 0)
     population, included, excluded = [], [], []
     for row in sorted(rows, key=lambda item: int(item.get("id") or 0)):
         run_id = row.get("id")
         validation = records.get(run_id)
         reasons = []
+        if run_id in duplicates:
+            reasons.append("duplicate_pending")
         if not inventory_usable:
             reasons.append("device_incomplete_or_inactive")
         if row.get("id") is None or row.get("revision_error") or row.get("payload_parse_error"):
@@ -157,19 +187,28 @@ def get_lot_sources(store_spec: Mapping[str, Any], *, profile_version_id: int, k
                 included.remove(point)
                 point["reasons"].extend(conflicts)
                 excluded.append(point)
-    manifest = {"manifest_version": "qc-sources-v1", "store_path": str(resolve_store_path(store_spec)),
-                "device_id": configuration["device_id"], "assay_key": configuration["assay_key"], "kit_lot": kit_lot,
-                "inventory_version_id": inventory["version_id"], "inventory_hash": content_hash(inventory["snapshot"]),
-                "profile_version_id": profile["version_id"], "profile_head_version_id": head,
-                "profile_hash": content_hash(configuration), "profile_snapshot": configuration,
-                "inventory_snapshot": inventory["snapshot"], "population": population,
-                "included": sorted(included, key=lambda point: (point["measured_at"], point["run_id"], point["control_id"])),
-                "excluded": sorted(excluded, key=lambda point: (point["run_id"], point["control_id"])),
-                "included_count": len(included), "excluded_count": len(excluded), "population_count": len(population),
-                "start_date": min((point["measured_at"] for point in included), default=None)}
-    manifest["order_is_explicit"] = bool(any(part in configuration["measurement_date_format"] for part in ("%H", "%M", "%S")))
-    if separate_time:
-        manifest["order_is_explicit"] = True
-    manifest["equal_time_order_unavailable"] = len({(point["control_id"], point["measured_at"]) for point in included}) < len(included)
-    manifest["source_token"] = content_hash(manifest)
-    return manifest
+    return population, included, excluded
+
+
+class PopulationIndex:
+    """One read per ledger for the entire overview, never reused for publication."""
+
+    def __init__(self, spec, rows, inventory, profiles):
+        self.inventory = inventory
+        self.profiles = {p["version_id"]: p["snapshot"] for p in profiles}
+        self.records, self.errors = _validations(spec, [int(r["id"]) for r in rows if r.get("id") is not None])
+        self.duplicates = pending_duplicate_run_ids(spec)
+
+    def counts(self, group, version, closed):
+        profile = self.profiles.get(version)
+        if profile is None:
+            return len(group), len(group), 0
+        raw = [{k: v for k, v in row.items() if k != "_assay_name"} for row in group]
+        population, _, excluded = _population(raw, profile, self.inventory, self.records, self.errors, self.duplicates)
+        previous = closed.get("snapshot", {}).get("source_manifest", {}).get("population", [])
+        def bindings(items):
+            return {r["run_id"]: (r["revision_id"], r["selection_token"],
+                    (r.get("validation") or {}).get("validation_id"), r["source_hash"]) for r in items}
+        before, now = bindings(previous), bindings(population)
+        changed = sum(before.get(k) != now.get(k) for k in before.keys() | now.keys()) if closed else 0
+        return len(group), len({p["run_id"] for p in excluded}), changed
