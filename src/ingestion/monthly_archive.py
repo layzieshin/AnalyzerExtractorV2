@@ -179,7 +179,8 @@ def preview_monthly_archive(project_root, *, input_path, archive_path, store_pat
         proof_hash = _digest({"pdfs": [row[1] for row in rows], "archived_res": [asdict(item) for item in related_res]})
         group_id = _digest([key, sorted(dates)])
         groups.append(ArchiveGroup(group_id, plate or "Nicht zugeordnet", measured.isoformat() if measured else "", tuple(members), target,
-                                  not reasons, tuple(dict.fromkeys(reasons)), proof_hash, tuple(no_res), tuple(related_res)))
+                                  not reasons, tuple(dict.fromkeys(reasons)), proof_hash, tuple(no_res), tuple(related_res),
+                                  tuple(item.path for item, proof, _, _ in rows if proof.get("fully_skipped"))))
     for key, item in res_files.items():
         if key in used_res:
             continue
@@ -292,7 +293,7 @@ def _resume_group(path, journal, *, evidence_check=None):
 
 
 def commit_monthly_archive(project_root, preview, *, evidence_reader, selected_group_ids=None,
-                           res_assignments=None, without_res=(), operator_initials=""):
+                           res_assignments=None, without_res=(), operator_initials="", confirmed_skips=()):
     root = path_key(project_root)
     if root != preview.project_root:
         raise MonthlyArchiveError("Vorschau gehört zu einem anderen Arbeitsordner.")
@@ -311,6 +312,9 @@ def commit_monthly_archive(project_root, preview, *, evidence_reader, selected_g
         selected = set(selected_group_ids) if selected_group_ids is not None else {group.group_id for group in fresh.groups if group.eligible}
         if not selected <= {group.group_id for group in fresh.groups if group.eligible}:
             raise MonthlyArchiveError("Auswahl enthält eine unvollständige/veraltete Gruppe.")
+        required = {group.group_id for group in fresh.groups if group.group_id in selected and group.skipped_pdfs}
+        if required != set(confirmed_skips) or (required and not operator_initials.strip()):
+            raise MonthlyArchiveError("Vollständig übersprungene Berichte müssen ausdrücklich bestätigt werden.")
         completed = []
         for group in fresh.groups:
             if group.group_id not in selected:
@@ -329,7 +333,7 @@ def commit_monthly_archive(project_root, preview, *, evidence_reader, selected_g
                        "project_root": root,
                        "plate": group.plate, "date": group.measured_date, "store_path": preview.store_path,
                        "input_path": preview.input_path, "archive_path": preview.archive_path,
-                       "cutoff": preview.cutoff, "group": asdict(group),
+                       "cutoff": preview.cutoff, "group": asdict(group), "confirmed_skips": list(group.skipped_pdfs),
                        "evidence_sha256": group.evidence_sha256, "initials": operator_initials.strip(), "at_utc": stamp,
                        "assignments": {key: value for key, value in (res_assignments or {}).items()
                                        if key in {item.path for item in group.sources if item.kind == "pdf"}}, "files": records}
@@ -383,7 +387,9 @@ def recover_monthly_archive(project_root, *, evidence_reader, store_path=None):
                     without_res=tuple(item["source"] for item in journal["files"] if item.get("without_res")),
                     _restored_sources=restored)
                 current = next((group for group in fresh.groups if group.group_id == journal["group_id"]), None)
-                if current is None or not current.eligible or _digest(asdict(current)) != _digest(journal["group"]):
+                recorded = {"skipped_pdfs": [], **journal["group"]}
+                if (current is None or not current.eligible or _digest(asdict(current)) != _digest(recorded)
+                        or list(current.skipped_pdfs) != journal.get("confirmed_skips", [])):
                     raise MonthlyArchiveError("Gruppe, RES oder Nachweis seit Abbruch geändert; Wiederaufnahme erfordert Klärung.")
             check()
             result.append(_resume_group(path, journal, evidence_check=check))

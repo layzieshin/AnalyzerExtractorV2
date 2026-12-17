@@ -7,7 +7,7 @@ import MonthlyArchive from './MonthlyArchive.vue'
 import {label} from './model'
 const props=defineProps<{request:Request;reports:any[];selected:string}>()
 defineEmits<{review:[string];update:[]}>()
-const archive=ref(false)
+const archive=ref(false),skips=ref<any[]>()
 const {run,busy,error,message}=useTask()
 const panel=ref<HTMLElement>()
 const detail=ref<any>(),dupes=ref<any[]>(),duplicate=ref(''),fields=ref<any[]>([]),note=ref('')
@@ -46,7 +46,7 @@ watch(()=>props.reports,()=>{detail.value=undefined;dupes.value=undefined})
           <button :disabled="!detail.available" @click="run(()=>request('openReport',{id:detail.id}))">PDF öffnen</button></div>
       </div>
       <article v-for="r in detail.runs" :key="r.target">
-        <div class="bar"><div><h2>{{r.name}}</h2><p>{{r.device}} · Charge {{r.lot}} · {{r.revision?'Revision '+r.revision:'Original'}}</p></div>
+        <div class="bar"><div><h2>{{r.name}}</h2><small v-if="r.withoutStatistics">Ohne Statistik · gemäß Regel beim Import</small><p>{{r.device}} · Charge {{r.lot}} · {{r.revision?'Revision '+r.revision:'Original'}}</p></div>
           <strong v-if="r.conflict">Zuordnung prüfen</strong>
           <button v-else-if="!r.validation" class="primary" @click="$emit('review',r.target)">{{r.pending?'Vergleich öffnen':'Zum Prüfplatz'}}</button>
         </div>
@@ -75,7 +75,11 @@ watch(()=>props.reports,()=>{detail.value=undefined;dupes.value=undefined})
     </article>
     <article v-else>
       <div class="bar"><h2>Berichte · {{rows.length}} von {{reports.length}}</h2>
-        <div class="actions"><button @click="archive=true">Monatsarchiv</button><button @click="duplicates">Duplikate</button><button @click="run(()=>request('output'))">Ausgabeordner</button></div></div>
+        <div class="actions"><button @click="run(async()=>{skips=skips?undefined:await request('skippedImports')})">{{skips?'Protokoll schließen':'Übersprungene Tests'}}</button><button @click="archive=true">Monatsarchiv</button><button @click="duplicates">Duplikate</button><button @click="run(()=>request('output'))">Ausgabeordner</button></div></div>
+      <section v-if="skips">
+        <h3>Gemäß Regel nicht extrahiert</h3><p v-if="!skips.length">Keine übersprungenen Tests.</p>
+        <div v-for="s in skips" class="plate"><b>{{s.file}} · {{s.status}}</b><p>{{s.assays.join(', ')}} · {{s.device}} · {{s.date}}</p></div>
+      </section>
       <div class="filters">
         <input aria-label="Suche" type="search" v-model="query" placeholder="Bericht suchen">
         <select aria-label="Assay" v-model="assay"><option value="">Alle Assays</option><option v-for="a in choices('assays')" :key="a">{{a}}</option></select>

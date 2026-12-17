@@ -123,7 +123,7 @@
       },
       {
         "key": "NCS1_IST",
-        "regex": "\\bNCS1\\b[^\\n]*?(\\d+(?:[\\.,]\\d+)?)",
+        "regex": "(?:^|\\n)\\bNCS1\\b[^\\n]*?(\\S+)\\s*\\-",
         "required": false,
         "search_from": {
           "line": 41
@@ -131,7 +131,7 @@
       },
       {
         "key": "PCS1_IST",
-        "regex": "\\bPCS1\\b[^\\n]*?(\\d+(?:[\\.,]\\d+)?)",
+        "regex": "(?:^|\\n)\\bPCS1\\b[^\\n]*?(\\S+)\\s*\\+",
         "required": false,
         "search_from": {
           "line": 38

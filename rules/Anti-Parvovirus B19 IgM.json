@@ -50,7 +50,7 @@
         }
       },
       {
-        "key": "C1_MINIMUM",
+        "key": "C1_MIN",
         "regex": "\\bC1\\b[^\\n]*?(?<![\\w.,])[0-9]+(?:[.,][0-9]+)?[ \\t]*(?i:O\\.[ \\t]*D\\.)[ \\t]*(>[ \\t]*[0-9]+(?:[.,][0-9]+)?)[ \\t]*(?i:O\\.[ \\t]*D\\.)",
         "required": false
       },
@@ -61,22 +61,25 @@
       },
       {
         "key": "C1_IST",
-        "regex": "(?m)^[ \\t]*C1\\b[^\\n]*?(?<![\\w.,])([0-9]+(?:[.,][0-9]+)?)[ \\t]*>[ \\t]*[0-9]+(?:[.,][0-9]+)?(?![\\d.,])",
+        "regex": "(?:^|\\n)\\bC1\\b[^\\n]*?(\\S+)",
+        "required": false,
+        "search_from": {
+          "after": "Kombinierter Bericht"
+        }
+      },
+      {
+        "key": "PCS1_MIN",
+        "regex": "\\bPCS1\\b[^\\n]*?(\\d+(?:[\\.,]\\d+)?)\\s*\\-",
         "required": false
       },
       {
-        "key": "PCS1_LOW",
-        "regex": "\\bPCS1\\b[^\\n]*?(?<![\\w.,])[0-9]+(?:[.,][0-9]+)?[ \\t]*(?i:Ratio)[ \\t]*([0-9]+(?:[.,][0-9]+)?)[ \\t]*[-–−][ \\t]*[0-9]+(?:[.,][0-9]+)?[ \\t]*(?i:Ratio)",
-        "required": false
-      },
-      {
-        "key": "PCS1_HIGH",
-        "regex": "\\bPCS1\\b[^\\n]*?(?<![\\w.,])[0-9]+(?:[.,][0-9]+)?[ \\t]*(?i:Ratio)[ \\t]*[0-9]+(?:[.,][0-9]+)?[ \\t]*[-–−][ \\t]*([0-9]+(?:[.,][0-9]+)?)[ \\t]*(?i:Ratio)",
+        "key": "PCS1_MAX",
+        "regex": "\\bPCS1\\b[^\\n]*?\\-\\s*(\\d+(?:[\\.,]\\d+)?)",
         "required": false
       },
       {
         "key": "PCS1_SOLL",
-        "regex": "\\bPCS1\\b[^\\n]*?(?<![\\w.,])([0-9]+(?:[.,][0-9]+)?)[ \\t]*(?i:Ratio)",
+        "regex": "\\bPCS1\\b[^\\n]*?(\\d+(?:[\\.,]\\d+)?)\\s*\\bRatio\\b",
         "required": false
       },
       {
@@ -96,12 +99,12 @@
       },
       {
         "key": "NCS1_IST",
-        "regex": "(?m)^[ \\t]*NCS1\\b[^\\n]*?(?<![\\w.,])[0-9]+(?:[.,][0-9]+)?[ \\t]*(?:<=|≤)[ \\t]*([0-9]+(?:[.,][0-9]+)?)[ \\t]*(?:<=|≤)[ \\t]*[0-9]+(?:[.,][0-9]+)?(?![\\d.,])",
+        "regex": "(?:^|\\n)\\bNCS1\\b[^\\n]*?(\\S+)\\s*\\-",
         "required": false
       },
       {
         "key": "PCS1_IST",
-        "regex": "(?m)^[ \\t]*PCS1\\b[^\\n]*?(?<![\\w.,])[0-9]+(?:[.,][0-9]+)?[ \\t]*(?:<=|≤)[ \\t]*([0-9]+(?:[.,][0-9]+)?)[ \\t]*(?:<=|≤)[ \\t]*[0-9]+(?:[.,][0-9]+)?(?![\\d.,])",
+        "regex": "(?:^|\\n)\\bPCS1\\b[^\\n]*?(\\S+)\\s*\\+",
         "required": false
       }
     ],
@@ -119,17 +122,17 @@
       "CHARGE": "CHARGE",
       "HALTBARKEIT": "Haltbarkeit",
       "VALIDATION": "VALIDATION",
-      "C1_MINIMUM": "C1_MINIMUM",
       "C1_SOLL": "C1_SOLL",
       "C1_IST": "C1_IST",
-      "PCS1_LOW": "PCS1_LOW",
-      "PCS1_HIGH": "PCS1_HIGH",
       "PCS1_SOLL": "PCS1_SOLL",
       "NCS1_LOW": "NCS1_LOW",
       "NCS1_HIGH": "NCS1_HIGH",
       "NCS1_SOLL": "NCS1_SOLL",
       "NCS1_IST": "NCS1_IST",
-      "PCS1_IST": "PCS1_IST"
+      "PCS1_IST": "PCS1_IST",
+      "C1_MIN": "C1_MINIMUM",
+      "PCS1_MIN": "PCS1_LOW",
+      "PCS1_MAX": "PCS1_HIGH"
     }
   }
 }

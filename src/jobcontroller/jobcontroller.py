@@ -276,6 +276,24 @@ class JobController:
                 self._save_state(state_path, state)
                 return self._result("FAILED", job_id, str(pdf), {"error": "no_assay_detected"})
 
+            from bisect import bisect_right
+            from src.assaycandidate.api import assay_bindings
+            from src.qualitycontrol.api import import_decisions, record_skips
+            spec = {"driver": "sqlite", "path": sqlite_target}
+            catalog = assay_bindings(json.loads(index_bytes))
+            bindings = {k: catalog[canonical_assay_key(k)][1]["assay_key"] for k in assay_keys}
+            decisions = import_decisions(spec, bindings, effective_device_id)
+            skips = []
+            for key, decision in decisions.items():
+                if decision["mode"] == "skip":
+                    part = next(row for row in sections if row.assay_key == canonical_assay_key(key))
+                    skips.append(dict(decision, assay_key=key, assay_name=part.assay_name,
+                                      start=part.start, end=part.end, page=bisect_right(page_starts, norm_text.count("\n", 0, part.start)),
+                                      block_hash=self._hash_text(part.text)))
+            if skips and len(sections) != len(assay_keys):
+                raise RuntimeError("unresolved_assay_section")
+            assay_keys = [k for k in assay_keys if decisions.get(k, {}).get("mode") != "skip"]
+
             # Identity and occurrence come from document headers, not the
             # user-editable display name in an active ruleset.
             assay_rulesets: Dict[str, Any] = {}
@@ -335,6 +353,8 @@ class JobController:
                     block_hashes[k], effective_device_id, selected_sections[k],
                 )
                 source_provenance["project_root"] = str(root.resolve())
+                if k in decisions:
+                    source_provenance["processing"] = decisions[k]
                 item["source_provenance"] = source_provenance
                 write_item: Dict[str, Any] = {
                     "assay_key": k,
@@ -364,6 +384,14 @@ class JobController:
                 raise RuntimeError("source_pdf_changed_during_processing")
             if Path(index_path).read_bytes() != index_bytes:
                 raise RuntimeError("rules_index_changed_during_processing")
+            if skips:
+                state["skipped_sections"] = record_skips(spec, pdf_sha256, pdf, effective_device_id, skips)
+                if not extracted:
+                    state.update(status="DONE", sqlite_status="success", structured_status="success",
+                                 excel_status="not_required", export_retry_available=False)
+                    state["steps"].append({"step": "writer", "writes": []})
+                    self._save_state(state_path, state)
+                    return self._result("DONE", job_id, str(pdf), {"fully_skipped": True, "writes": []})
             output_plan: Dict[str, Any] = {
                 "version": _OUTPUT_PLAN_VERSION,
                 "output_mode": mode,

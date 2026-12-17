@@ -14,6 +14,19 @@ from .store import get_inventory, intent_hash, read_connection, repeated_request
 CLASSIC_RULES = ("1_2s", "1_3s", "2_2s", "R_4s", "4_1s", "10x")
 
 
+def suggest_controls(fields):
+    """Only unambiguous groups of four fields are proposed; no units or limits inferred."""
+    groups = {}
+    aliases = {"LOW": "MIN", "HIGH": "MAX", "MINIMUM": "MIN", "MAXIMUM": "MAX"}
+    for field in fields:
+        match = re.fullmatch(r"([PN]C[QS][0-9]+)_?(IST|SOLL|LOW|HIGH|MINIMUM|MAXIMUM|MIN|MAX)", field)
+        if match:
+            name, role = match.groups()
+            groups.setdefault(name, {}).setdefault(aliases.get(role, role), []).append(field)
+    return [{"name": name, "fields": {role: values[0] for role, values in group.items()}}
+            for name, group in groups.items() if len(group) == 4 and all(len(v) == 1 for v in group.values())]
+
+
 def parse_decimal(raw: object, grammar: str) -> Decimal:
     if not isinstance(raw, str) or grammar not in {"decimal_dot", "decimal_comma"}:
         raise QCConfigurationError("Messwert oder Zahlenschreibweise fehlt.")
@@ -162,7 +175,7 @@ def get_profile(store_spec: Mapping[str, Any], version_id: int) -> dict[str, Any
 
 
 def save_profile(store_spec: Mapping[str, Any], snapshot: Mapping[str, Any], *, expected_version_id: int,
-                 expected_inventory_version_id: int, context: MutationContext) -> dict[str, Any]:
+                 expected_inventory_version_id: int, context: MutationContext, test_keys=()) -> dict[str, Any]:
     value = normalize_profile(snapshot)
     intent = intent_hash("save_profile", {"snapshot": value, "expected": expected_version_id,
                                          "inventory": expected_inventory_version_id}, context)
@@ -182,6 +195,11 @@ def save_profile(store_spec: Mapping[str, Any], snapshot: Mapping[str, Any], *, 
             raise QCConflictError("Das Prüfprofil wurde geändert. Bitte neu laden.")
         if previous and any(previous["snapshot"][key] != value[key] for key in ("device_id", "assay_key")):
             raise QCConfigurationError("Gerät und Assay einer Profilidentität bleiben erhalten; bitte ein neues Profil anlegen.")
+        if not previous and test_keys:
+            for record in conn.execute("SELECT snapshot_json FROM qc_profile_versions"):
+                existing = json.loads(record[0])
+                if existing["assay_key"] in test_keys and existing["device_id"] == value["device_id"]:
+                    raise QCConflictError("Für diesen Test und dieses Gerät gibt es bereits ein Prüfprofil. Bitte bearbeiten.")
         cursor = conn.execute("""INSERT INTO qc_profile_versions
             (profile_id, predecessor_id, snapshot_json, actor, created_at_utc, reason, request_id, intent_hash)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?)""", (value["profile_id"], expected_version_id, canonical_json(value),

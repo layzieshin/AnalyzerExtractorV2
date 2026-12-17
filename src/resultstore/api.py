@@ -11,6 +11,7 @@ from .sqlite_store import (
     list_result_assays,
     list_result_charges,
     list_result_runs,
+    pending_duplicate_run_ids,
     iter_original_report_sources,
 )
 
@@ -25,5 +26,6 @@ __all__ = [
     "list_result_assays",
     "list_result_charges",
     "list_result_runs",
+    "pending_duplicate_run_ids",
     "iter_original_report_sources",
 ]

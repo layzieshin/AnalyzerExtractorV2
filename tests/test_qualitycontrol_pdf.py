@@ -289,11 +289,22 @@ def test_stored_two_control_report_does_not_call_empty_selection_or_no_values_no
     assert [row["included_count"] for row in analysis.to_dict()["computed_series"]] == [0, 1]
     report = render_analysis_pdf(analysis)
     witness = get_lot_sources(spec, profile_version_id=profile["version_id"], kit_lot="L2")
-    closed = close_lot(spec, opened["lot_key"], expected_version_id=opened["version_id"], expected_source_token=source["source_token"],
-        witness_kit_lot="L2", expected_witness_source_token=witness["source_token"], analysis_model=analysis.to_dict(),
-        pdf_bytes=report.pdf_bytes, pdf_sha256=report.pdf_sha256, algorithm_id=analysis.to_dict()["algorithm_id"], renderer_id=report.renderer_id,
-        context=MutationContext("RR", "status-close"))
-    assert closed["state"] == "closed"
+    import sqlite3
+    from src.qualitycontrol.api import QCConfigurationError
+    with pytest.raises(QCConfigurationError, match="gesperrt"):
+        close_lot(spec, opened["lot_key"], expected_version_id=opened["version_id"], expected_source_token=source["source_token"],
+            witness_kit_lot="L2", expected_witness_source_token=witness["source_token"], analysis_model=analysis.to_dict(),
+            pdf_bytes=report.pdf_bytes, pdf_sha256=report.pdf_sha256, algorithm_id=analysis.to_dict()["algorithm_id"], renderer_id=report.renderer_id,
+            context=MutationContext("RR", "status-close"))
+    # Recreate an already archived pre-2.7 snapshot, without allowing a new
+    # incomplete closure just to exercise the exact historical export.
+    closed = {"version_id": opened["version_id"] + 1}
+    with sqlite3.connect(spec["path"]) as conn:
+        conn.execute("""INSERT INTO qc_report_evidence
+            (lot_version_id, model_json, model_sha256, pdf_bytes, pdf_sha256, algorithm_id,
+             renderer_id, created_at_utc, request_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (closed["version_id"], analysis.model_json, analysis.model_sha256, report.pdf_bytes,
+             report.pdf_sha256, analysis.to_dict()["algorithm_id"], report.renderer_id, "2026-01-02", "legacy"))
     before = get_report_evidence(spec, lot_version_id=closed["version_id"])
     database_before = Path(spec["path"]).read_bytes(), Path(spec["path"]).stat().st_mtime_ns
     path, geometry = tmp_path / "stored-control-status.pdf", tmp_path / "stored-control-status.geometry.json"

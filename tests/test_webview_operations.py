@@ -56,7 +56,7 @@ def test_statistics_evidence_and_selected_versions(tmp_path):
     row = next(r for r in lots if r["selected"])
     view = call("qcShow", id=row["id"])
     assert view["refs"] == {"c1":"manual"}
-    check = dict(ticket=view["ticket"], witness=view["witnesses"][0]["id"])
+    check = dict(ticket=view["ticket"])
     with pytest.raises(RequestError):
         call("qcClose", **check)
     closed = call("qcClose", confirm=True, **check)

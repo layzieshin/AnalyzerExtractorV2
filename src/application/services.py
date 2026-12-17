@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+from src.qualitycontrol.api import suggest_controls
 from .extraction_controller import ExtractionController
 from .results_controller import ResultsController
 from .rules_controller import RuleSuiteController
@@ -25,9 +26,9 @@ class DesktopAppServices:
         for entry in self.rules.list_inventory(kind="active"):
             if entry.valid:
                 fields = self.rules.list_fields(entry.assay_key)
-                for key in entry.manufacturer_keys:
-                    name = entry.assay_name + (" · " + key if entry.additional_assay_keys else "")
-                    choices[key] = {"name": name, "fields": list(fields)}
+                choices[entry.assay_key] = {"name": entry.assay_name, "fields": list(fields),
+                                            "keys": list(entry.manufacturer_keys),
+                                            "suggestions": suggest_controls(fields)}
         return choices
 
 

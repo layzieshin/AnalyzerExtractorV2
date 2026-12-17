@@ -5,21 +5,26 @@ from .store import (
     legacy_device_source, list_lots, lot_identity, migrate_legacy_devices, open_lot, reopen_lot, save_inventory,
     resolve_store_path as validate_store_spec,
 )
-from .profiles import get_profile, list_profiles, save_profile
-from .sources import get_lot_sources
-from .analysis import analyze_lot
+from .profiles import suggest_controls, get_profile, list_profiles, save_profile
+from .sources import get_lot_sources, PopulationIndex as qc_population_index
+from .analysis import descriptive_statistics, analyze_lot
 from .pdf_report import export_report_evidence, render_analysis_pdf
 
+from .processing import (processing_policies, save_processing_policy, import_decisions, record_skips,
+                         skip_receipt, skipped_imports, eligible_for_statistics)
+
 __all__ = [
+    "processing_policies", "save_processing_policy", "import_decisions", "record_skips",
+    "skip_receipt", "skipped_imports", "eligible_for_statistics",
     "MutationContext", "QCConfigurationError", "QCConflictError", "QCStoreError", "QualityControlError",
     "get_inventory", "get_status", "legacy_device_source", "migrate_legacy_devices", "save_inventory",
     "close_lot", "configure_lot", "get_lot", "get_lot_sources", "get_profile", "get_report_evidence",
-    "list_lots", "list_profiles", "open_lot", "reopen_lot", "save_profile",
+    "list_lots", "list_profiles", "open_lot", "reopen_lot", "save_profile", "suggest_controls",
     "lot_identity",
     "validate_store_spec",
-    "QCAnalysis", "QCReportError", "analyze_lot",
+    "QCAnalysis", "QCReportError", "descriptive_statistics", "analyze_lot",
     "QCPdfReport", "export_report_evidence", "render_analysis_pdf",
-    "get_sd_reference_context",
+    "get_sd_reference_context", "qc_population_index",
 ]
 
 

@@ -493,17 +493,10 @@ def show_qc_initials_dialog(parent, *, title, message, initials, on_submit, requ
 def show_qc_close_dialog(parent, detail: QCLotDetail, witnesses, *, initials, on_submit):
     dialog, body, footer = _qc_form(parent, "Charge mit PDF abschließen", width=760, height=440)
     ttk.Label(body, text=f"{detail.case.device_name} · {detail.case.assay_name or 'Assayname fehlt'} · Kit-Charge {detail.case.kit_lot}", wraplength=680).pack(anchor="w", pady=8)
-    ttk.Label(body, text="Bitte die neuere validierte Folgecharge als Abschlussnachweis wählen. Die angezeigte Auswertung und ihr PDF bleiben anschließend unveränderlich erhalten. Menschliche Validierung und statistische Befunde bleiben getrennt.", wraplength=680).pack(anchor="w", pady=8)
-    choices = {f"{index}. Kit-Charge {item.case.kit_lot} · Beginn {item.source_manifest['start_date']} · {item.source_manifest['population_count']} Messungen": item
-               for index, item in enumerate(witnesses, 1)}
-    choice, widget = _qc_field(body, "Neuere Folgecharge", choices=choices)
-    widget.configure(state="readonly")
+    ttk.Label(body, text="Die angezeigte Auswertung und ihr PDF bleiben anschließend unveränderlich erhalten. Menschliche Validierung und statistische Befunde bleiben getrennt.", wraplength=680).pack(anchor="w", pady=8)
     operator, _ = _qc_field(body, "Operator-Initialen", initials)
     def submit():
-        if choice.get() not in choices:
-            messagebox.showerror("Folgecharge", "Bitte die neuere Folgecharge ausdrücklich auswählen.", parent=dialog)
-            return
-        on_submit(choices[choice.get()], operator.get(), dialog)
+        on_submit(None, operator.get(), dialog)
     _qc_actions(dialog, footer, submit)
     dialog.save_button.configure(text="Mit PDF abschließen")
     return dialog

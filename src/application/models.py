@@ -293,6 +293,7 @@ class ReportRunOccurrence:
     reanalysis_pending: bool = False
     missing_fields: tuple[str, ...] = ()
     assay_name: str = ""
+    without_statistics: bool = False
 
 
 @dataclass(frozen=True)
@@ -584,6 +585,12 @@ class QCLotCase:
     profile_options: tuple[tuple[int, str], ...]
     start_date: str = ""
     assay_name: str = ""
+    count: int = 0
+    pending: int = 0
+    additions: int = 0
+    closed_at: str = ""
+    closed_by: str = ""
+    last_closed: int = 0
 
 
 @dataclass(frozen=True)
@@ -604,6 +611,11 @@ class QCAnalysisView:
     @property
     def model(self) -> dict[str, Any]:
         return json.loads(self.model_json)
+
+    @property
+    def descriptive(self):
+        from src.qualitycontrol.api import descriptive_statistics
+        return descriptive_statistics(self.model.get("computed_series", []))
 
 
 @dataclass(frozen=True)

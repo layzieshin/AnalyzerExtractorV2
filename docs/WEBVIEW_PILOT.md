@@ -1,4 +1,4 @@
-# WebView2 · Windows-Paket 2.6.3
+# WebView2 · Windows-Paket 2.7.0
 
 Das Windows-Release umfasst alle acht Bereiche einschließlich Statistik, Diagnose und Monatsarchiv.
 Der Quellstart und der klassische Build bleiben standardmäßig bei Tk. Ein mit
@@ -12,13 +12,13 @@ Kein lokaler HTTP-Server. Keine neue Anmeldung außerhalb des gewählten Testbes
    lokalen Programmordner und bietet eine Desktopverknüpfung an.
 2. Für den Umstieg den bisherigen Analyzer-Ordner **oberhalb von** `rules`
    wählen. Für einen neuen Bestand den Vorschlag übernehmen. Ein fehlender oder
-   leerer Regelordner wird mit 21 Standardregeln für 25 Herstellerkennungen eingerichtet. Das gilt auch
+   leerer Regelordner wird mit 21 Standardregeln für 30 Herstellerkennungen eingerichtet. Das gilt auch
    beim Wechsel von einer vorhandenen Installation zu einem neuen Datenordner.
    Liegen dort bereits andere Daten, fragt das Setup vor dem Ergänzen nach.
 3. Danach über das Startmenü öffnen. Für ein Update das neue Setup ausführen,
    denselben Datenordner beibehalten. Die Deinstallation löscht diesen Bestand nicht.
 
-**Update auf 2.6.3:** Alle Analyzer-Instanzen schließen, auch an anderen
+**Update auf 2.7.0:** Alle Analyzer-Instanzen schließen, auch an anderen
 Arbeitsplätzen mit gemeinsamem Regelordner. Setup starten und den bisherigen
 Datenordner beibehalten. Kein ZIP über die Installation entpacken.
 Vor der Installation wird der gesamte vorhandene Inhalt von `rules` inklusive
@@ -38,7 +38,7 @@ prüfen. Die Regelsicherung ersetzt kein Backup der Ergebnisdatenbank.
 
 **Ältere Updates:** Ist nach dem Wechsel von 2.5.3 auf 2.6.0 die Meldung
 „WebView-Client unvollständig“ erschienen, die Anwendung schließen und das
-Setup von 2.6.3 über die bestehende Installation ausführen. Dasselbe Datenverzeichnis
+Setup von 2.7.0 über die bestehende Installation ausführen. Dasselbe Datenverzeichnis
 auswählen. Die vorherige Deinstallation ist nicht erforderlich. Veraltete
 WebView-Dateien werden nur bei bestätigter Herkunft und passender Prüfsumme
 entfernt. Unbekannte Dateien im Clientordner blockieren das Update; keine
@@ -196,15 +196,26 @@ eine Notiz in die aktuelle Prüfung, Escape und Schließen verwerfen den Entwurf
    Keine Nachvalidierung von Altaufträgen, Wiederholungen, Neuanalysen oder Aufträgen
    eines externen Workers. Ein beschädigter Regelabschnitt schaltet die Automatik aus.
 
+## Verarbeitung
+
+Unter **RuleSuite → Verarbeitung** je Test „Mit Statistik“, „Ohne Statistik“ oder
+„Nicht extrahieren“ wählen. Geräteausnahmen gehen dem Standard vor. Nur zukünftige
+Importe werden umgestellt. Ohne Statistik bleiben Ergebnis, Validierung und Export
+erhalten. Nicht extrahierte Abschnitte stehen im Protokoll unter Ergebnisse.
+Vollständig übersprungene PDFs bei der Monatsablage gesondert bestätigen.
+
 ## Statistik und Abschluss
 
 1. Über „Statistik“ die Kit-Charge und ggf. das Prüfprofil wählen. Neue Profile unter
-   „Einstellungen → Prüfprofile“ einrichten. Geräte und Profile bleiben an die SQLite-Datei gebunden.
+   „Statistik → Prüfprofile“ einrichten. Je Gerät teilen bestätigte Kennungen
+   das Profil, niemals die Messreihen. Bei „Als Vorlage“ die Felder kontrollieren,
+   Einheit und Referenzen selbst festlegen. Geräte und Profile bleiben an die SQLite-Datei gebunden.
 2. PCQ1, NCQ1 usw. getrennt anzeigen. Punkt anklicken, mit dem Mausrad zoomen oder
    ziehen. Über die Pfeile sind auch deckungsgleiche Werte einzeln erreichbar.
    Unter „Quellen“ stehen auch ausgeschlossene Werte mit dem Grund.
 3. „Abschluss & PDF“: Charge einrichten, bei Bedarf SD je Kontrolle festlegen.
-   Ein Abschluss verlangt eine explizit gewählte neuere Folgecharge. Berichtsstände
+   Offene Messungen zuerst klären, dann ohne Folgecharge abschließen. Unter „Archiv“
+   sind Nachträge gesondert sichtbar. Erst nach bewusstem Wiederöffnen erneut abschließen. Berichtsstände
    und Original-PDF bleiben auch nach begründeter Wiederöffnung erhalten.
    Erläuterungen sind eine optionale Ausgabe, niemals eine Änderung des Originals.
 

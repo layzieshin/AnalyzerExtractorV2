@@ -115,7 +115,7 @@ def main(on_loaded=None, *, probe=False):
                     form.Close()
                     return
                 if action in {"import", "findReport", "findSource", "choosePath", "rulePdf", "ruleDiscover",
-                              "archiveAssign", "qcExport"}:
+                              "ruleSecondaryPdf", "archiveAssign", "qcExport"}:
                     kind = data.get("args", {}).get("key") if action == "choosePath" else "pdf"
                     folder = kind in {"watch_input_path", "watch_backup_path"}
                     picker = FolderBrowserDialog() if folder else (SaveFileDialog() if action == "qcExport" else OpenFileDialog())

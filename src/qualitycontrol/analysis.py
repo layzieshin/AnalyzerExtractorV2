@@ -387,6 +387,22 @@ def _analyze(manifest: dict[str, Any], references: dict[str, Any], sd_context: d
                        "analysis_excluded": sum(item["excluded_count"] for item in series)}}
 
 
+def descriptive_statistics(series):
+    """Read-only display values from the same eligible points as the frozen chart."""
+    result = {}
+    for item in series:
+        values = [_decimal(point["y"]) for point in item["chart"]["points"]]
+        with localcontext() as ctx:
+            ctx.prec = max(40, max((len(v.as_tuple().digits) for v in values), default=0) * 2 + 20)
+            mean = sum(values) / len(values) if values else None
+            sd = ((sum((x - mean) ** 2 for x in values) / (len(values) - 1)).sqrt()
+                  if len(values) > 1 else None)
+            cv = sd / mean * 100 if sd is not None and mean and mean > 0 else None
+            result[item["control_id"]] = {k: _text(v) if v is not None else None
+                                          for k, v in (("mean", mean), ("sample", sd), ("cv", cv))}
+    return result
+
+
 def analyze_lot(manifest: Mapping[str, Any], sd_references: Mapping[str, Any], *, sd_reference_context: Mapping[str, Any] | None = None) -> QCAnalysis:
     """Freeze one explicitly captured population without changing any raw refs."""
     raw = canonical_json({"manifest": manifest, "sd_references": sd_references, "sd_reference_context": sd_reference_context or {}})

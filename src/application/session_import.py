@@ -97,6 +97,17 @@ def import_for_session(services, initials, *, active, paths):
                 result["status"] = outcome.queue_status or "PENDING"
                 if (fresh and outcome.processed and outcome.job_id == item.job_id
                         and outcome.submit_status == "DONE" and outcome.queue_status == "DONE"):
+                    from src.qualitycontrol.api import skip_receipt
+                    skip = skip_receipt({"driver": "sqlite", "path": settings.sqlite_path}, record.content_sha256)
+                    if skip:
+                        result["note"] = "Gemäß Regel nicht extrahiert: " + ", ".join(
+                            item["assay_name"] for item in skip["sections"])
+                        receipt = verify_completed_job(extraction.project_root, item.job_id,
+                            expected_sha256=record.content_sha256, expected_pdf_path=record.original_path,
+                            store_path=settings.sqlite_path, device_id=skip["device"])
+                        if receipt.get("fully_skipped"):
+                            result["status"] = "Vollständig übersprungen"
+                            continue
                     _automatic(services, record, settings, rule, initials, active, result)
         except Exception:
             result["note"] = "Verarbeitung prüfen. Keine automatische Wiederholung."

@@ -15,7 +15,7 @@ from src.runtime.api import (
     load_runtime_config,
 )
 from src.qualitycontrol.api import (
-    MutationContext, QualityControlError, get_inventory as qc_get_inventory,
+    processing_policies, save_processing_policy, MutationContext, QualityControlError, get_inventory as qc_get_inventory,
     legacy_device_source, list_profiles, migrate_legacy_devices, save_inventory, save_profile,
 )
 
@@ -182,11 +182,31 @@ class SettingsController:
         except QualityControlError as exc:
             raise QualityControlApplicationError(str(exc)) from exc
 
+    def assay_processing(self, store_path, tests):
+        return processing_policies(self._qc_store(store_path), tests)
+
+    def set_assay_processing(self, store_path, test, mode, exceptions, *, expected_version, initials, request_id):
+        from .rules_controller import RuleSuiteController
+        if test not in {r.assay_key for r in RuleSuiteController(self._project_root).list_inventory(kind="active") if r.valid}:
+            raise QualityControlApplicationError("Bitte einen aktiven Test wählen.")
+        try:
+            return save_processing_policy(self._qc_store(store_path), test, mode, exceptions,
+                expected_version=expected_version, context=MutationContext(initials, request_id))
+        except QualityControlError as exc:
+            raise QualityControlApplicationError(str(exc)) from exc
+
     def save_qc_profile(self, state: QCConfigurationState, snapshot: dict[str, Any], *, expected_version_id: int,
                         operator_initials: str, request_id: str) -> dict[str, Any]:
         spec = self._qc_store(state.store_path)
+        from .rules_controller import RuleSuiteController
         try:
-            return save_profile(spec, snapshot, expected_version_id=expected_version_id,
+            entries = RuleSuiteController(self._project_root).list_inventory(kind="active")
+        except (OSError, ValueError, RuntimeError):
+            entries = ()
+        keys = next((r.manufacturer_keys for r in entries if r.valid and
+                     snapshot.get("assay_key") in r.manufacturer_keys), ())
+        try:
+            return save_profile(spec, snapshot, expected_version_id=expected_version_id, test_keys=keys,
                 expected_inventory_version_id=state.inventory["version_id"], context=MutationContext(operator_initials, request_id))
         except QualityControlError as exc:
             raise QualityControlApplicationError(str(exc)) from exc

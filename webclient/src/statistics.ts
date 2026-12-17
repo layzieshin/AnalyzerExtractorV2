@@ -14,7 +14,7 @@ const labels:Record<string,string>={...{"validation_missing": "Nicht validiert",
             "sd_or_group_incomplete": "SD oder Kontrollgruppe unvollständig", "within_run_controls_or_sd_unavailable": "Gemeinsamer Lauf oder SD nicht belegt",
             "target_or_unit_conflict": "Zielwerte oder Einheiten klären"}}
 export const status:Record<string,string>={"reject": "Ablehnungsbefund", "warning": "Warnung", "unavailable": "Nicht verfügbar", "pass": "Kein Befund", "disabled": "Nicht ausgewählt", "not_triggered": "Prüfsignal fehlt"}
-export const reason=(key:string)=>labels[key]||(key?.endsWith('_invalid')?key.slice(0,-8).toUpperCase()+'-Wert klären':'Nachweis klären')
+export const reason=(key:string)=>key==='duplicate_pending'?'Duplikat klären':labels[key]||(key?.endsWith('_invalid')?key.slice(0,-8).toUpperCase()+'-Wert klären':'Nachweis klären')
 export function dateTime(value:string){
   return value?.replace(/^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}:\d{2}:\d{2}))?.*$/,(_m,y,m,d,t)=>d+'.'+m+'.'+y+(t?' '+t:''))||'–'
 }

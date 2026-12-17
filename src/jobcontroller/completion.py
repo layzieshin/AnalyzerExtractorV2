@@ -77,11 +77,20 @@ def verify_completed_job(project_root, job_id, *, expected_sha256, expected_pdf_
             # manufacture a plan or rewrite them; require every original field.
             writes = next((row.get("writes") for row in reversed(state.get("steps", []))
                            if isinstance(row, dict) and row.get("step") == "writer"), None)
-        if not isinstance(writes, list) or not writes:
+        skipped = []
+        if "skipped_sections" in state:
+            from src.qualitycontrol.api import skip_receipt
+            verified = skip_receipt({"driver": "sqlite", "path": store_path}, expected_sha256)
+            if (not verified or not _same_json(verified, state["skipped_sections"])
+                    or verified["device"] != device_id or verified["digest"] != expected_sha256
+                    or _path(verified["path"]) != _path(expected_pdf_path)):
+                return result
+            skipped = [item["assay_key"] for item in verified["sections"] if item["mode"] == "skip"]
+        if not isinstance(writes, list) or (not writes and not skipped):
             return result
         chosen = next((row.get("assay_keys") for row in state.get("steps", [])
                        if isinstance(row, dict) and row.get("step") == "assaychooser"), None)
-        if not isinstance(chosen, list) or sorted(chosen) != sorted(row.get("assay_key", "") for row in writes):
+        if not isinstance(chosen, list) or sorted(chosen) != sorted(skipped + [row.get("assay_key", "") for row in writes]):
             return {**result, "reason": "processing_completion_plan_incomplete"}
         outputs, runs, candidates = [], set(), set()
         for write in writes:
@@ -124,6 +133,8 @@ def verify_completed_job(project_root, job_id, *, expected_sha256, expected_pdf_
                               or output["existing_run_id"] not in evidence["runs"]):
                 return result
         result = {"complete": True, "reason": "", "kind": "sqlite_plan" if plan is not None else "legacy_sqlite_receipt"}
+        if skipped:
+            result.update(skipped=skipped, fully_skipped=not writes, kind="section_receipt")
         if include_outputs:
             session = _session.get()
             positive = session[1] if session and session[0] == job_id else ()

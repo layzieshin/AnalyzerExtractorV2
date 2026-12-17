@@ -355,16 +355,19 @@ def get_report_evidence(store_spec: Mapping[str, Any], *, lot_version_id: int) -
         return result
 
 
-def _capture(store_spec: Mapping[str, Any], profile_version_id: int, kit_lot: str) -> dict[str, Any]:
+def _capture(store_spec: Mapping[str, Any], profile_version_id: int, kit_lot: str,
+             assay_key: str | None = None, test_keys: tuple[str, ...] = ()) -> dict[str, Any]:
     from .sources import get_lot_sources
 
-    return get_lot_sources(store_spec, profile_version_id=profile_version_id, kit_lot=kit_lot)
+    return get_lot_sources(store_spec, profile_version_id=profile_version_id, kit_lot=kit_lot,
+                           assay_key=assay_key, test_keys=test_keys)
 
 
 def _require_sources(store_spec: Mapping[str, Any], captured: dict[str, Any], expected: str) -> None:
     if not expected or captured["source_token"] != expected:
         raise QCConflictError("Messwerte, Validierungen oder Konfiguration wurden geändert. Bitte neu laden.")
-    current = _capture(store_spec, captured["profile_version_id"], captured["kit_lot"])
+    current = _capture(store_spec, captured["profile_version_id"], captured["kit_lot"], captured["assay_key"],
+                       (captured["assay_key"], captured["profile_snapshot"]["assay_key"]))
     if current["source_token"] != captured["source_token"]:
         raise QCConflictError("Die Quellen wurden während der Bearbeitung geändert. Bitte neu laden.")
     if not captured["included"]:
@@ -423,8 +426,9 @@ def _lot_snapshot(sources: dict[str, Any], sd_references: dict[str, Any], state:
 
 
 def open_lot(store_spec: Mapping[str, Any], *, profile_version_id: int, kit_lot: str,
+             assay_key: str | None = None, test_keys: tuple[str, ...] = (),
              expected_source_token: str, context: MutationContext, sd_references: Mapping[str, Any] | None = None) -> dict[str, Any]:
-    captured = _capture(store_spec, profile_version_id, kit_lot)
+    captured = _capture(store_spec, profile_version_id, kit_lot, assay_key, test_keys)
     intent = intent_hash("open_lot", {"profile": profile_version_id, "kit_lot": kit_lot,
                                      "source": expected_source_token, "sd": sd_references}, context)
     with write_connection(store_spec) as conn:
@@ -435,11 +439,18 @@ def open_lot(store_spec: Mapping[str, Any], *, profile_version_id: int, kit_lot:
         return _append_lot(conn, _lot_snapshot(captured, _freeze_sd(sd_references, captured)), 0, context, intent)
 
 
+def _bound_keys(lot):
+    # A previously confirmed profile association survives catalog retirement.
+    return lot["assay_key"], lot["snapshot"]["source_manifest"]["profile_snapshot"]["assay_key"]
+
+
 def configure_lot(store_spec: Mapping[str, Any], lot_key: str, *, expected_version_id: int,
+                  test_keys: tuple[str, ...] = (),
                   profile_version_id: int, expected_source_token: str, sd_references: Mapping[str, Any] | None,
                   context: MutationContext) -> dict[str, Any]:
     previous = get_lot(store_spec, lot_key)
-    captured = _capture(store_spec, profile_version_id, previous["kit_lot"])
+    captured = _capture(store_spec, profile_version_id, previous["kit_lot"], previous["assay_key"],
+                        test_keys or _bound_keys(previous))
     intent = intent_hash("configure_lot", {"lot": lot_key, "expected": expected_version_id, "profile": profile_version_id,
                                           "source": expected_source_token, "sd": sd_references}, context)
     with write_connection(store_spec) as conn:
@@ -459,7 +470,8 @@ def reopen_lot(store_spec: Mapping[str, Any], lot_key: str, *, expected_version_
     if not context.reason:
         raise QCConfigurationError("Bitte den Grund für die Wiederöffnung angeben.")
     previous = get_lot(store_spec, lot_key)
-    captured = _capture(store_spec, previous["snapshot"]["profile_version_id"], previous["kit_lot"])
+    captured = _capture(store_spec, previous["snapshot"]["profile_version_id"], previous["kit_lot"],
+                        previous["assay_key"], _bound_keys(previous))
     intent = intent_hash("reopen_lot", {"lot": lot_key, "expected": expected_version_id, "source": expected_source_token}, context)
     with write_connection(store_spec) as conn:
         repeated = repeated_request(conn, "qc_lot_versions", context, intent)
@@ -474,7 +486,7 @@ def reopen_lot(store_spec: Mapping[str, Any], lot_key: str, *, expected_version_
 
 
 def close_lot(store_spec: Mapping[str, Any], lot_key: str, *, expected_version_id: int,
-              expected_source_token: str, witness_kit_lot: str, expected_witness_source_token: str,
+              expected_source_token: str, witness_kit_lot: str = "", expected_witness_source_token: str = "",
               analysis_model: Mapping[str, Any], pdf_bytes: bytes, pdf_sha256: str,
               algorithm_id: str, renderer_id: str, context: MutationContext) -> dict[str, Any]:
     """Publish supplied frozen analysis/PDF evidence and close in one transaction.
@@ -483,8 +495,12 @@ def close_lot(store_spec: Mapping[str, Any], lot_key: str, *, expected_version_i
     No rendering or statistics run under the SQLite write lock.
     """
     previous = get_lot(store_spec, lot_key)
-    captured = _capture(store_spec, previous["snapshot"]["profile_version_id"], previous["kit_lot"])
-    witness = _capture(store_spec, previous["snapshot"]["profile_version_id"], witness_kit_lot)
+    captured = _capture(store_spec, previous["snapshot"]["profile_version_id"], previous["kit_lot"],
+                        previous["assay_key"], _bound_keys(previous))
+    if bool(witness_kit_lot) != bool(expected_witness_source_token):
+        raise QCConfigurationError("Unvollständige Angaben zur Folgecharge.")
+    witness = (_capture(store_spec, previous["snapshot"]["profile_version_id"], witness_kit_lot,
+                        previous["assay_key"], _bound_keys(previous)) if witness_kit_lot else None)
     if not isinstance(pdf_bytes, bytes) or not pdf_bytes.startswith(b"%PDF-") or b"%%EOF" not in pdf_bytes[-1024:]:
         raise QCConfigurationError("Ein vollständiger gelieferter PDF-Nachweis ist erforderlich.")
     if hashlib.sha256(pdf_bytes).hexdigest() != pdf_sha256:
@@ -500,19 +516,23 @@ def close_lot(store_spec: Mapping[str, Any], lot_key: str, *, expected_version_i
             return repeated
         if model.get("source_manifest") != captured or model.get("sd_references") != previous["snapshot"]["sd_references"]:
             raise QCConflictError("Der Analyse-Nachweis gehört zu einem anderen Quellen- oder SD-Stand.")
-        if witness_kit_lot == previous["kit_lot"] or not witness["included"] or not captured["included"]:
+        if captured["excluded"] or not captured["included"]:
+            raise QCConfigurationError("Abschluss gesperrt: Bitte offene oder unvollständige Messungen klären.")
+        if witness and (witness_kit_lot == previous["kit_lot"] or not witness["included"]):
             raise QCConfigurationError("Zum Abschluss ist eine andere, neuere validierte Kit-Charge erforderlich.")
         latest = max(point["measured_at"] for point in captured["included"])
-        witness_points = [point for point in witness["included"] if point["measured_at"] > latest]
-        if not witness_points or witness["start_date"] <= captured["start_date"]:
+        witness_points = [point for point in witness["included"] if point["measured_at"] > latest] if witness else []
+        if witness and (not witness_points or witness["start_date"] <= captured["start_date"]):
             raise QCConfigurationError("Die Folgecharge braucht ein neueres Messdatum als Abschlussnachweis.")
         if previous["state"] != "open":
             raise QCConflictError("Die Charge ist bereits abgeschlossen; späte Werte brauchen eine Wiederöffnung.")
         _require_sources(store_spec, captured, expected_source_token)
-        _require_sources(store_spec, witness, expected_witness_source_token)
+        if witness:
+            _require_sources(store_spec, witness, expected_witness_source_token)
         snapshot = _lot_snapshot(captured, previous["snapshot"]["sd_references"], "closed")
-        snapshot.update(successor_witness={"kit_lot": witness_kit_lot, "source_manifest": witness, "measurements": witness_points},
-                        evidence={"pdf_sha256": pdf_sha256, "model_sha256": content_hash(model), "algorithm_id": algorithm_id, "renderer_id": renderer_id})
+        if witness:
+            snapshot["successor_witness"] = {"kit_lot": witness_kit_lot, "source_manifest": witness, "measurements": witness_points}
+        snapshot.update(closure_mode="successor" if witness else "manual", evidence={"pdf_sha256": pdf_sha256, "model_sha256": content_hash(model), "algorithm_id": algorithm_id, "renderer_id": renderer_id})
         closed = _append_lot(conn, snapshot, expected_version_id, context, intent)
         conn.execute("""INSERT INTO qc_report_evidence
             (lot_version_id, model_json, model_sha256, pdf_bytes, pdf_sha256, algorithm_id, renderer_id, created_at_utc, request_id)

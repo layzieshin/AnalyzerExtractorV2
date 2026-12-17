@@ -58,6 +58,41 @@ def test_shared_rejects_replaced_pdf_or_incomplete_fields(tmp_path, monkeypatch,
     assert set(assay_bindings(json.loads((tmp_path / "rules/index.json").read_bytes()))) == {"(1111)"}
 
 
+@pytest.mark.parametrize("change", ["index", "rule", "pdf", "draft", "case"])
+def test_direct_confirmation_requires_unchanged_sources(tmp_path, monkeypatch, change):
+    from src.application.api import create_desktop_services
+    from src.rulesuite.api import RuleSuiteError, create_blank_draft
+    from test_rulesuite_identity_cases import _block, _parser, _project, _observe
+
+    _project(tmp_path)
+    rules = create_desktop_services(tmp_path).rules
+    pdf = tmp_path / "source.pdf"
+    pdf.write_bytes(b"selected")
+    _parser(monkeypatch, {b"selected": _block()})
+    doc = rules.get_assay_text(str(pdf), "(1111)", "Assay A")
+    identity = doc["identity"]
+    args = dict(identity=identity, target=identity["targets"][0], pdf_path=str(pdf),
+                pdf_sha256=doc["source_sha256"], section=doc["assay_block"])
+    preview = rules.check_editor_assignment(**args)
+    assert preview["ok"]
+    index = tmp_path / "rules/index.json"
+    if change == "index":
+        index.write_bytes(index.read_bytes() + b" ")
+    elif change == "rule":
+        rule = tmp_path / "rules/assay0.json"
+        rule.write_bytes(rule.read_bytes() + b" ")
+    elif change == "draft":
+        create_blank_draft(str(tmp_path), "(2222)", "Assay A")
+    elif change == "case":
+        _observe(tmp_path, tmp_path / "different.sqlite", _block())
+    else:
+        pdf.write_bytes(b"replaced")
+    before = index.read_bytes()
+    with pytest.raises(RuleSuiteError):
+        rules.check_editor_assignment(**args, confirmation=preview["token"])
+    assert index.read_bytes() == before
+
+
 def test_shared_draft_tests_another_registered_id(tmp_path, monkeypatch):
     from src.rulesuite.api import create_draft, create_authoring_proof, verify_authoring_proof
     from test_rulesuite_identity_cases import _block, _parser
@@ -84,7 +119,10 @@ def legacy(tmp_path):
     shutil.copytree(ROOT / "rules", rules, ignore=shutil.ignore_patterns("drafts", "history", "inactive"))
     index = json.loads((rules / "index.json").read_bytes())
     for row in list(index["assays"]):
+        # Reproduce the 2.5.3 inventory, before five later manufacturer IDs.
         for key in row.pop("additional_assay_keys", []):
+            if key not in {"(e9f6)", "(78ed)", "(1c39)", "(2d71)"}:
+                continue
             value = json.loads((rules / row["ruleset_file"]).read_bytes())
             value["assay_key"] = key
             name = value["assay_name"] + " " + key + ".json"
@@ -181,11 +219,16 @@ def test_same_device_and_lot_keep_two_statistical_identities(tmp_path):
     services = services_for(tmp_path, spec)
     a, b = services.results.list_qc_lots()
     assert a.kit_lot == b.kit_lot and a.device_id == b.device_id
-    assert a.lot_key != b.lot_key and a.profile_options and not b.profile_options
+    assert a.lot_key != b.lot_key and a.profile_options and a.profile_options == b.profile_options
     assert a.assay_name == b.assay_name == "Assay A"
     choices = services.active_fields()
-    assert choices["A"]["name"] != choices["B"]["name"]
-    assert choices["A"]["fields"] == choices["B"]["fields"]
+    assert set(choices) == {"A"}
+    assert choices["A"]["name"] == "Assay A"
+    assert choices["A"]["keys"] == ["A", "B"]
+    for row in (a, b):
+        source = services.results.get_qc_lot_detail(row).source_manifest
+        assert source["assay_key"] == row.assay_key
+        assert len(source["population"]) == 1
 
 
 def test_webview_merge_requires_preview_and_single_confirmation(tmp_path):

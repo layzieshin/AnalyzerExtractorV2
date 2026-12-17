@@ -7,6 +7,7 @@ const props=defineProps<{request:Request}>()
 defineEmits<{back:[]}>()
 const {run,busy,error,message}=useTask()
 const context=ref<any>(),cutoff=ref(''),selected=ref<string[]>([]),pending=ref(''),source=ref<any>()
+const acknowledged=ref<string[]>([])
 let initial=true
 async function start(){
   initial=true
@@ -15,10 +16,10 @@ async function start(){
   selected.value=[]
 }
 onMounted(()=>run(start))
-function ask(action:string,file?:any){error.value='';pending.value=action;source.value=file}
+function ask(action:string,file?:any){acknowledged.value=[];error.value='';pending.value=action;source.value=file}
 function submit(action:string,file?:any){
   run(async()=>{
-    const args={ticket:context.value.ticket,cutoff:cutoff.value,pdf:file?.id,confirm:pending.value===action,selected:selected.value}
+    const args={confirmedSkips:acknowledged.value,ticket:context.value.ticket,cutoff:cutoff.value,pdf:file?.id,confirm:pending.value===action,selected:selected.value}
     const result=await props.request(action,args)
     pending.value=''
     if(result==null)return
@@ -56,6 +57,7 @@ function submit(action:string,file?:any){
         <div class="bar"><label><input type="checkbox" v-model="selected" :value="group.id" :disabled="!group.eligible">
           <strong>{{group.plate||'Platte unbekannt'}}</strong> · {{group.date}}</label>
           <b :class="group.eligible?'okText':'attention'">{{group.eligible?'Bereit':'Gesperrt'}}</b></div>
+        <p v-if="group.skipped?.length" class="attention">Vollständig übersprungen: {{group.skipped.join(', ')}} · Bestätigung erforderlich</p>
         <p>Ziel: {{group.target}} · RES im Unterordner res</p>
         <p class="attention" v-if="group.reasons.length">{{group.reasons.join(' · ')}}</p>
         <div class="bar plateFile" v-for="file in group.files" :key="file.file">
@@ -68,7 +70,7 @@ function submit(action:string,file?:any){
       </section>
     </template>
   </article>
-  <ConfirmAction v-if="pending" :busy="busy" :error="error" @cancel="pending='';error=''" @confirm="submit(pending,source)"
+  <ConfirmAction v-if="pending" :disabled="pending==='archiveCommit'&&context.groups.some((g:any)=>selected.includes(g.id)&&g.skipped?.length&&!acknowledged.includes(g.id))" :busy="busy" :error="error" @cancel="pending='';error=''" @confirm="submit(pending,source)"
     :title="pending==='archiveExcept'?'Ausnahme für eine PDF':pending==='archiveCommit'?'Archivierung bestätigen':'Wiederaufnahme bestätigen'"
     :action="pending==='archiveExcept'?'Ohne RES prüfen':pending==='archiveCommit'?'Jetzt archivieren':'Fortsetzen'">
     <p v-if="pending==='archiveExcept'">{{source.file}} ohne RES archivieren? Diese Ausnahme wird mit Kürzel und Zeitpunkt vermerkt. Anschließend wird die Vorschau neu geprüft.</p>
@@ -78,6 +80,8 @@ function submit(action:string,file?:any){
         <template v-for="group in context.groups" :key="group.id">
           <div class="plate" v-if="selected.includes(group.id)">
             <b>{{group.plate}} · {{group.date}}</b>
+            <label v-if="group.skipped?.length" class="notice"><input type="checkbox" v-model="acknowledged" :value="group.id">
+              Vollständig übersprungen: {{group.skipped.join(', ')}}. Ablage ohne Ergebnis ausdrücklich bestätigen.</label>
             <div v-for="f in group.files" :key="f.file">{{f.file}} <strong v-if="f.exception">· Ohne RES</strong>
             <small v-if="f.stored">· Bereits archiviert</small></div>
           </div>

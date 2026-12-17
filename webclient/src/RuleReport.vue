@@ -1,18 +1,22 @@
 <script setup lang="ts">
 defineProps<{mode:string;report:any;proof:any;fields:any[];text:string}>()
-defineEmits<{focus:[string];activate:[];close:[];later:[]}>()
+defineEmits<{focus:[string];activate:[];close:[];later:[];secondary:[automatic:boolean]}>()
 </script>
 <template>
   <template v-if="mode==='release'">
     <div class="ruleSplit">
-      <section v-for="(label,k) in {primary:'Test-PDF',secondary:'Automatische Zweitprüfung'}" :key="k">
+      <section v-for="(label,k) in {primary:'Test-PDF',secondary:proof.secondaryFile?'Manuelle Zweitprüfung':'Automatische Zweitprüfung'}" :key="k">
         <h3>{{label}}</h3>
         <strong :class="proof[k].status==='passed'?'good':proof[k].status==='failed'?'bad':'pending'">
           {{proof[k].status==='passed'?'Bestanden':proof[k].status==='failed'?'Nicht bestanden':'Noch offen'}}
         </strong>
-        <p>{{proof[k].file||'Keine geeignete zweite PDF gefunden.'}}</p>
+        <p>{{proof[k].file||(k==='secondary'&&proof.secondaryFile)||'Keine geeignete zweite PDF gefunden.'}}</p>
         <p v-if="proof[k].message">{{proof[k].message}}</p>
         <p v-if="proof[k].missing?.length">Fehlt: {{proof[k].missing.join(', ')}}</p>
+        <div v-if="k==='secondary'" class="ruleLine secondActions">
+          <button @click="$emit('secondary',false)">{{proof.secondaryFile?'PDF wechseln':'Zweit-PDF auswählen'}}</button>
+          <button v-if="proof.secondaryFile" @click="$emit('secondary',true)">Wieder automatisch</button>
+        </div>
       </section>
     </div>
     <div class="ruleLine">

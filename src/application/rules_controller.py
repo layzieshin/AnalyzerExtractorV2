@@ -355,6 +355,20 @@ class RuleSuiteController:
                                  expected_identity_token=expected_identity_token, source_assay_key=source_assay_key,
                                  expected_rule_sha256=expected_rule_sha256, paths=paths, confirmation=confirmation)
 
+    def check_editor_assignment(self, *, identity, target, pdf_path, pdf_sha256, section, confirmation=None):
+        store = str(Path(self._authoring_settings().sqlite_path).resolve())
+        key = identity["key"]
+        cases = list_assay_identity_cases(str(self._project_root), store_path=store)
+        case = next((item for item in cases if item["assay_key"] == key), {})
+        paths = {row["source_id"]: self._identity_current_path(case, row) for row in case.get("sources", [])}
+        paths["editor"] = pdf_path
+        evidence = {"source_id": "editor", "pdf_sha256": pdf_sha256, "assay_key": key,
+                    "assay_name": identity["name"], "assay_block_sha256": hashlib.sha256(section.encode()).hexdigest()}
+        return check_shared_rule(str(self._project_root), case.get("case_id", ""), store_path=store,
+                                 expected_identity_token=case.get("identity_token", ""), source_assay_key=target["key"],
+                                 expected_rule_sha256=target["sha256"], paths=paths, confirmation=confirmation,
+                                 editor_source=evidence)
+
     def get_identity_editor_context(self, case_id: str, *, store_path: str, expected_identity_token: str,
                                     source_id: str = "") -> dict[str, Any]:
         case = self._identity_action_case(case_id, store_path=store_path, expected_identity_token=expected_identity_token)
@@ -599,22 +613,43 @@ class RuleSuiteController:
         return activate_new_draft(str(self._project_root), assay_key, assay_name, draft_path,
                                   **({"authoring_proof": proof} if proof.get("version") in {1, 2} else {}))
 
+    def select_secondary_pdf(self, pdf_path: str) -> tuple[str, str]:
+        from .errors import PdfPreviewError
+        try:
+            path, _, digest = self._rule_pdf_source(pdf_path)
+        except (PdfPreviewError, OSError):
+            # A rejected selection is distinct from cancelling the file picker.
+            # Keep it visibly blocked until the user changes it or returns to auto.
+            return pdf_path, ""
+        return str(path), digest
+
     def create_authoring_proof(
         self,
         assay_key: str,
         draft_path: str,
         failing_pdf_path: str,
         reference_pdf_path: str | None = None,
+        *,
+        secondary_pdf: tuple[str, str] | None = None,
     ) -> dict[str, Any]:
-        # Explicit legacy two-PDF callers retain V1. The product's one-Test-PDF
-        # action always uses automatic, read-only V2 source discovery.
+        # A manual V2 source is an explicit choice, never the legacy V1 reference.
+        if secondary_pdf is not None and reference_pdf_path is not None:
+            raise AuthoringReadinessError("Widersprüchliche PDF-Auswahl.")
+
+        def sources():
+            if secondary_pdf is not None:
+                path, sha = secondary_pdf
+                yield {"kind": "manual_pdf", "local": True, "path": path, "sha256": sha}
+            else:
+                yield from self._authoring_sources(assay_key)
+
         return create_authoring_proof(
             str(self._project_root),
             assay_key,
             draft_path,
             failing_pdf_path,
             reference_pdf_path,
-            **({"automatic_sources": lambda: self._authoring_sources(assay_key)} if reference_pdf_path is None else {}),
+            **({"automatic_sources": sources} if reference_pdf_path is None else {}),
             identity_store_path=str(Path(self._authoring_settings().sqlite_path).resolve()),
         )
 
@@ -747,7 +782,8 @@ class RuleSuiteController:
             snapshot = Path(temporary) / "selected.pdf"
             snapshot.write_bytes(payload)
             try:
-                out = get_assay_text(str(self._project_root), str(snapshot), assay_key, assay_name, draft_path=draft_path, strict=True)
+                out = get_assay_text(str(self._project_root), str(snapshot), assay_key, assay_name,
+                                     draft_path=draft_path, strict=True, editor_preview=True)
             except RuleSuiteError as exc:
                 if str(exc) not in {"authoring_pdf_assay_header_missing_or_ambiguous", "authoring_pdf_assay_header_ambiguous"}:
                     raise

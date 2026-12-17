@@ -3,11 +3,13 @@ import {computed,onMounted,ref} from 'vue'
 import {useTask} from './useTask'
 import type {Request} from './bridge'
 import Icon from './Icon.vue'
+import AssayProcessing from './AssayProcessing.vue'
 import RuleDialog from './RuleDialog.vue'
 import RuleEditor from './RuleEditor.vue'
 import './rules.css'
-const props=defineProps<{request:Request;identity:string}>()
-const emit=defineEmits<{back:[];update:[]}>()
+const props=defineProps<{request:Request;identity:string;processing?:boolean}>()
+const emit=defineEmits<{back:[];update:[];profiles:[]}>()
+const processingOpen=ref(props.processing)
 const {run,busy,error,message}=useTask()
 const rows=ref<any[]>([]),editing=ref<any>(),row=ref<any>(),modal=ref(''),guided=ref(false)
 const statuses=['Aktiv','Entwurf','Inaktiv','Historie','Papierkorb']
@@ -89,10 +91,12 @@ onMounted(()=>run(async()=>{
 }))
 </script>
 <template>
-  <div class="ruleList">
+  <AssayProcessing v-if="processingOpen" :request="request" @back="processingOpen=false" @profiles="$emit('profiles')"/>
+  <div v-else class="ruleList">
     <div class="bar">
       <div><h2>Assay-Regeln</h2><p>{{filtered.length}} von {{rows.length}} Einträgen</p></div>
       <div class="actions">
+        <button @click="processingOpen=true">Verarbeitung</button>
         <button title="Aktualisieren" :disabled="busy" @click="run(list)"><Icon name="refresh"/></button>
         <button @click="run(async()=>{integrity=await request('ruleIntegrity');modal='integrity'})">Integrität prüfen</button>
         <button @click="run(async()=>{merge=await request('ruleMergePreview');modal='merge'})">Regelpaare prüfen</button>

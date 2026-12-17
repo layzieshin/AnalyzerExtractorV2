@@ -3326,8 +3326,8 @@ class AnalyzerDesktopApp(tk.Tk):
             if (generation != self._qc_source_generation or not self._qc_store_is_displayed(detail.case.store_path)
                     or selected is None or selected.lot_key != detail.case.lot_key or view.selected_qc_analysis() is not analysis):
                 return
-            if not witnesses:
-                self._show_error_dialog(self, "Chargenabschluss", "Keine passende neuere validierte Folgecharge mit neuerem Messdatum vorhanden.")
+            if detail.source_manifest["excluded"]:
+                self._show_error_dialog(self, "Chargenabschluss", "Offene Messungen zuerst klären. Bitte Quellen prüfen.")
                 return
             def submit(witness, initials, dialog):
                 request = uuid4().hex
