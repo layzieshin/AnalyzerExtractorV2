@@ -1,4 +1,4 @@
-# WebView2 · Windows-Paket 2.5.2
+# WebView2 · Windows-Paket 2.5.3
 
 Das Windows-Release umfasst alle acht Bereiche einschließlich Statistik, Diagnose und Monatsarchiv.
 Der Quellstart und der klassische Build bleiben standardmäßig bei Tk. Ein mit
@@ -11,10 +11,21 @@ Kein lokaler HTTP-Server. Keine neue Anmeldung außerhalb des gewählten Testbes
    Release starten. Es installiert für den aktuellen Windows-Benutzer in den
    lokalen Programmordner und bietet eine Desktopverknüpfung an.
 2. Für den Umstieg den bisherigen Analyzer-Ordner **oberhalb von** `rules`
-   wählen. Für einen neuen Bestand den leeren Vorschlagsordner nutzen.
-   Daten werden nicht verschoben. Nur beim Neuaufbau werden die 25 Regeln angelegt.
+   wählen. Für einen neuen Bestand den Vorschlag übernehmen. Ein fehlender oder
+   leerer Regelordner wird mit den 25 Standardregeln eingerichtet. Das gilt auch
+   beim Wechsel von einer vorhandenen Installation zu einem neuen Datenordner.
+   Liegen dort bereits andere Daten, fragt das Setup vor dem Ergänzen nach.
 3. Danach über das Startmenü öffnen. Für ein Update das neue Setup ausführen,
    denselben Datenordner beibehalten. Die Deinstallation löscht diesen Bestand nicht.
+
+Fehlt bei vorhandenen Regeln die `rules/index.json`, kann das Setup nach
+Bestätigung den **Standardkatalog** und fehlende Standarddateien ergänzen.
+Bei individuellen Zuordnungen stattdessen den eigenen Katalog aus der Sicherung
+wiederherstellen. Bei einem unveränderten Standardkatalog bietet das Setup nur
+die fehlenden Regeldateien zur Reparatur an. Individuelle Kataloge werden weder
+erweitert noch ersetzt. Beschädigte Dateien werden nicht überschrieben.
+Bei unbeaufsichtigter Installation bleiben Rückfragen ohne ausdrückliches
+`/CONFIRMRULES=1` abgelehnt (Abbruch vor dem Kopieren).
 
 Der Installer speichert den Pfad in `are-data.path` neben der EXE. Ein ausdrücklich
 gesetztes `ARE_HOME` hat beim Start weiterhin Vorrang. Die Microsoft Evergreen

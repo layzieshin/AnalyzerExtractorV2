@@ -9,6 +9,7 @@
 #endif
 #define Product "AnalyzerResultExtractorV2"
 #define ProgramExe Product + ".exe"
+#define StandardIndexHash GetSHA256OfFile(Bundle + "\rules\index.json")
 
 [Setup]
 AppId=AnalyzerResultExtractorV2.User
@@ -44,12 +45,15 @@ Name: "de"; MessagesFile: "compiler:Languages\German.isl"
 Name: "desktopicon"; Description: "Desktopverknüpfung erstellen"; Flags: unchecked
 
 [Files]
+Source: "{#RuleInventory}"; DestName: "standard-rules.txt"; Flags: dontcopy
 Source: "{#Bootstrapper}"; DestName: "MicrosoftEdgeWebview2Setup.exe"; Flags: dontcopy
 Source: "{#Bundle}\{#ProgramExe}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Bundle}\build-info.json"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Bundle}\_internal\*"; DestDir: "{app}\_internal"; Flags: ignoreversion recursesubdirs
+; Publish the index and then the pointer only after the rule files.
+Source: "{#Bundle}\rules\*"; Excludes: "index.json"; DestDir: "{code:DataRoot}\rules"; Flags: onlyifdoesntexist uninsneveruninstall; Check: SeedRules
+Source: "{#Bundle}\rules\index.json"; DestDir: "{code:DataRoot}\rules"; Flags: onlyifdoesntexist uninsneveruninstall; Check: FreshCatalog
 Source: "{tmp}\are-data.path"; DestDir: "{app}"; Flags: external ignoreversion
-Source: "{#Bundle}\rules\*"; DestDir: "{code:DataRoot}\rules"; Flags: onlyifdoesntexist uninsneveruninstall; Check: SeedRules
 
 #ifndef SandboxCheck
 [Icons]
@@ -62,7 +66,8 @@ const
   EdgeKey = 'Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
 var
   DataPage: TInputDirWizardPage;
-  Fresh: Boolean;
+  Fresh, Repair: Boolean;
+  StandardRules: TArrayOfString;
 
 function DataRoot(Param: String): String;
 begin
@@ -70,6 +75,19 @@ begin
 end;
 
 function SeedRules: Boolean;
+var
+  I: Integer;
+begin
+  Result := Fresh;
+  if Repair then
+    for I := 0 to GetArrayLength(StandardRules) - 1 do
+      if CompareText(ExtractFileName(CurrentFileName), StandardRules[I]) = 0 then begin
+        Result := True;
+        exit;
+      end;
+end;
+
+function FreshCatalog: Boolean;
 begin
   Result := Fresh;
 end;
@@ -106,7 +124,7 @@ var
   DefaultRoot, Marker: String;
 begin
   DataPage := CreateInputDirPage(wpSelectDir, 'Datenordner', 'Wo arbeitet der Analyzer?',
-    'Neu: Leeren Ordner verwenden. Umstieg von ZIP: Bisherigen Analyzer-Ordner mit dem Unterordner „rules“ auswählen. Es wird nichts verschoben oder ersetzt.',
+    'Neu: Den Vorschlag übernehmen. Das Setup legt „rules“ und den Standardkatalog an. Umstieg: Den bisherigen Ordner oberhalb von „rules“ wählen. Vorhandene Regeln bleiben erhalten.',
     False, '');
   DataPage.Add('Daten, Regeln und Einstellungen:');
   DefaultRoot := ExpandConstant('{localappdata}\{#Product}\Daten');
@@ -125,14 +143,15 @@ begin
     DataPage.Values[0] := ExpandConstant('{param:DATADIR|' + DefaultRoot + '}');
 end;
 
-function HasEntries(const Dir: String): Boolean;
+function HasEntries(const Dir: String; IgnoreRulesDir: Boolean): Boolean;
 var
   Item: TFindRec;
 begin
   Result := False;
   if FindFirst(AddBackslash(Dir) + '*', Item) then try
     repeat
-      if (Item.Name <> '.') and (Item.Name <> '..') then begin
+      if (Item.Name <> '.') and (Item.Name <> '..') and
+         not (IgnoreRulesDir and (CompareText(Item.Name, 'rules') = 0)) then begin
         Result := True;
         exit;
       end;
@@ -140,6 +159,76 @@ begin
   finally
     FindClose(Item);
   end;
+end;
+
+function ConfirmRules(const Question: String): Boolean;
+begin
+  if WizardSilent then
+    Result := ExpandConstant('{param:CONFIRMRULES|0}') = '1'
+  else
+    Result := MsgBox(Question + #13#10#13#10 + DataRoot('') + #13#10#13#10 +
+        'Vorhandene Dateien bleiben unverändert. Fortfahren?',
+        mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES;
+end;
+
+function PlanRules(const DataDir: String): String;
+var
+  RulesDir, IndexPath, Question, Missing, Target: String;
+  I: Integer;
+begin
+  Result := '';
+  Fresh := False;
+  Repair := False;
+  RulesDir := AddBackslash(DataDir) + 'rules';
+  IndexPath := RulesDir + '\index.json';
+  if (CompareText(ExtractFileName(DataDir), 'rules') = 0) then begin
+    Result := 'Bitte den Datenordner oberhalb von „rules“ auswählen.';
+    exit;
+  end;
+  if FileExists(DataDir) or FileExists(RulesDir) or DirExists(IndexPath) then begin
+    Result := 'Der Pfad für den Datenordner, „rules“ oder „index.json“ ist belegt. Bitte Ordner prüfen.';
+    exit;
+  end;
+  Fresh := not FileExists(IndexPath);
+  if not Fresh then begin
+    // Never infer gaps in a custom catalog from the contents of the default catalog.
+    if CompareText(GetSHA256OfFile(IndexPath), '{#StandardIndexHash}') <> 0 then begin
+      Log('Individuellen Regelkatalog unverändert beibehalten.');
+      exit;
+    end;
+  end;
+  if GetArrayLength(StandardRules) = 0 then begin
+    ExtractTemporaryFile('standard-rules.txt');
+    if not LoadStringsFromFile(ExpandConstant('{tmp}\standard-rules.txt'), StandardRules) or
+       (GetArrayLength(StandardRules) = 0) then begin
+      Result := 'Liste der Standardregeln konnte nicht geladen werden.';
+      exit;
+    end;
+  end;
+  Missing := '';
+  for I := 0 to GetArrayLength(StandardRules) - 1 do begin
+    Target := RulesDir + '\' + StandardRules[I];
+    if DirExists(Target) then begin
+      Result := 'Ein Ordner blockiert die Regeldatei „' + StandardRules[I] + '“. Bitte Ordner prüfen.';
+      exit;
+    end;
+    if not FileExists(Target) then
+      Missing := Missing + #13#10 + StandardRules[I];
+  end;
+  Question := '';
+  if Fresh then begin
+    if HasEntries(RulesDir, False) then
+      Question := 'Der Katalog fehlt. Den Standardkatalog und fehlende Standarddateien ergänzen? ' +
+                  'Eigene Regeln werden nicht automatisch zugeordnet. Bei einem eigenen Katalog stattdessen die Sicherung wiederherstellen.'
+    else if HasEntries(DataDir, True) then
+      Question := 'Der Ordner enthält bereits Daten, aber keine Regeln. Den Standardkatalog hier neu anlegen?';
+  end else if Missing <> '' then begin
+    Repair := True;
+    Question := 'Den Standardkatalog reparieren und diese fehlenden Regeln wiederherstellen?' + Missing;
+  end;
+  if Question <> '' then
+    if not ConfirmRules(Question) then
+      Result := 'Regeln nicht geändert. Bitte einen anderen Datenordner wählen oder die Ergänzung bestätigen.';
 end;
 
 function ProbeHost: String;
@@ -174,10 +263,14 @@ begin
      (Pos(Uppercase(AddBackslash(AppDir)), Uppercase(AddBackslash(DataDir))) = 1) or
      (Pos(Uppercase(AddBackslash(DataDir)), Uppercase(AddBackslash(AppDir))) = 1) then exit;
   Result := 'Programmordner ist nicht leer. Bitte keine portable Version überschreiben.';
-  if HasEntries(AppDir) and not FileExists(AppDir + '\are-data.path') then exit;
-  Fresh := not FileExists(DataDir + '\rules\index.json');
-  Result := 'Datenordner enthält keinen vollständigen Regelkatalog. Bitte Ordner prüfen.';
-  if Fresh and (HasEntries(DataDir) or DirExists(DataDir + '\rules') or FileExists(AppDir + '\are-data.path')) then exit;
+  if HasEntries(AppDir, False) and not FileExists(AppDir + '\are-data.path') then exit;
+  try
+    Result := PlanRules(DataDir);
+  except
+    Log(GetExceptionMessage);
+    Result := 'Regelordner konnte nicht geprüft werden. Bitte Pfad und Leserechte prüfen.';
+  end;
+  if Result <> '' then exit;
   Result := EnsureEdge;
   if Result <> '' then exit;
   Result := ProbeHost;
