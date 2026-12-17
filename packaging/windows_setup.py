@@ -248,11 +248,19 @@ def _qualify_upgrades(setup: Path, source: Path, test: Path, previous: dict[str,
         if chain == ("2.6.1",):
             catalog = data / "rules/index.json"
             payload = json.loads(catalog.read_bytes())
-            payload["assays"].pop()
+            # A reduced catalogue must not leave an orphan in the active directory.
+            removed = payload["assays"].pop()
+            inactive = data / "rules/inactive"
+            inactive.mkdir(exist_ok=True)
+            (data / "rules" / removed["ruleset_file"]).rename(inactive / removed["ruleset_file"])
             catalog.write_text(json.dumps(payload), encoding="utf-8")
             drafts = data / "rules/drafts"
             drafts.mkdir(exist_ok=True)
             (drafts / "unpublished.draft.json").write_bytes(b"{}")
+            from src.ruleresolver.api import validate_rules_integrity
+            report = validate_rules_integrity(str(data / "rules"), str(catalog))
+            _check(len(payload["assays"]) == 20 and not any(report.values()),
+                   f"invalid custom upgrade fixture: {report}")
         original = _hashes(data)
         if len(chain) == 1:
             # Unknown or modified assets must refuse the update before any writes.
