@@ -32,6 +32,7 @@ def list_rulesuite_inventory(project_root: str, kind: str = "all") -> List[Dict[
                     "assay_name": str(row.get("assay_name", "")).strip(),
                     "path": str(root / "rules" / ruleset_file),
                     "ruleset_file": ruleset_file,
+                    "additional_assay_keys": tuple(row.get("additional_assay_keys", [])),
                     "field_count": int(row.get("field_count", 0) or 0),
                     "valid": bool(row.get("valid")),
                     "error": row.get("error"),

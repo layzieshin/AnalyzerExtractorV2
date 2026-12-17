@@ -50,6 +50,9 @@ def main(on_loaded=None, *, probe=False):
     def start():
         Application.EnableVisualStyles()
         form = Form()
+        if getattr(sys, "frozen", False):
+            from System.Drawing import Icon
+            form.Icon = Icon.ExtractAssociatedIcon(sys.executable)
         form.Text = "Analyzer  ·  Arbeitsbereich"
         form.MinimumSize = Size(760, 500)
         form.WindowState = FormWindowState.Maximized

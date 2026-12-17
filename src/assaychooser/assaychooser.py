@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from typing import Dict, List, Tuple
 
-from src.assaycandidate.api import canonical_assay_key
+from src.assaycandidate.api import assay_bindings
 from src.contentsplitter.api import AssaySection
 
 from .model import AssayMatch
@@ -22,18 +22,15 @@ class AssayChooser:
         except Exception as e:
             raise AssayChooserError(f"Cannot read index.json: {e}") from e
 
-        assays = index.get("assays", [])
-        keys: List[str] = [a.get("assay_key") for a in assays if a.get("assay_key")]
+        try:
+            configured = {k: raw for k, (raw, _) in assay_bindings(index).items()}
+        except ValueError as exc:
+            raise AssayChooserError(str(exc)) from exc
+        keys = list(configured.values())
         if not keys:
             raise AssayChooserError("index.json contains no assay_key entries")
 
         if sections is not None:
-            configured: Dict[str, str] = {}
-            for key in keys:
-                canonical = canonical_assay_key(key)
-                if canonical in configured:
-                    raise AssayChooserError("assay_key_ambiguous_in_index")
-                configured[canonical] = key
             return [AssayMatch(assay_key=configured[section.assay_key], occurrence_index=1)
                     for section in sections if section.assay_key in configured]
 

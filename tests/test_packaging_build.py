@@ -211,6 +211,7 @@ def _synthetic_project(tmp_path):
         "test_app_main.py": b"# synthetic entry\r\n", "src/owner/api.py": b"# synthetic code\r\n",
         "packaging/build_onedir.py": b"# synthetic builder\r\n", "rules/index.json": b'{"assays":[]}',
         "rules/runtime.json": b"{}", "rules/drafts/private.json": b"{}", "jobs/private.json": b"{}",
+        "packaging/analyzer.ico": b"synthetic icon",
         "rules/trash/old.json": b"{}", "rules/inactive/old.json": b"{}",
     }.items():
         destination = tmp_path / path
@@ -252,7 +253,7 @@ def test_nested_runtime_directories_are_not_inputs_but_code_assets_and_rules_are
         path.write_bytes(b"local runtime data")
         runtime.append(path)
     product = [tmp_path / relative for relative in ("src/runtime/api.py", "src/owner/jobs.py",
-        "interfaces/tk/assets/theme.json", "rule_editor/assets/help.md", "rules/runtime.json")]
+        "interfaces/tk/assets/theme.json", "rule_editor/assets/help.md", "rules/runtime.json", "packaging/analyzer.ico")]
     for path in product:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(b"static product input")

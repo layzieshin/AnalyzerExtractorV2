@@ -140,6 +140,10 @@ def _deactivate_ruleset_unlocked(project_root: str, assay_key: str) -> Dict[str,
     if target_row is None:
         raise RuleSuiteError(f"assay_not_found: {key}")
 
+    if target_row.get("additional_assay_keys"):
+        index.setdefault("inactive_groups", {})[key] = target_row["additional_assay_keys"]
+        for alias in target_row["additional_assay_keys"]:
+            finalize_identity_publication(Path(project_root).resolve(), alias)
     file_name = _validate_ruleset_filename(str(target_row.get("ruleset_file", "")))
     source = rules_dir / file_name
     inactive_path: str | None = None
@@ -496,7 +500,7 @@ def _assert_no_activation_trace(project_root: str, assay_key: str) -> None:
     for row in assays:
         if not isinstance(row, dict):
             raise RuleSuiteError("ruleset_identity_ambiguous")
-        if str(row.get("assay_key", "")).strip() == assay_key:
+        if assay_key in [str(row.get("assay_key", "")).strip(), *row.get("additional_assay_keys", [])]:
             raise RuleSuiteError("ruleset_activation_trace")
     roots = [rules_dir]
     for kind in ("inactive", "history", "trash"):

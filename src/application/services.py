@@ -21,8 +21,14 @@ class DesktopAppServices:
         return import_for_session(self, initials, active=active, paths=paths)
 
     def active_fields(self):
-        return {entry.assay_key: {"name": entry.assay_name, "fields": self.rules.list_fields(entry.assay_key)}
-                for entry in self.rules.list_inventory(kind="active") if entry.valid}
+        choices = {}
+        for entry in self.rules.list_inventory(kind="active"):
+            if entry.valid:
+                fields = self.rules.list_fields(entry.assay_key)
+                for key in entry.manufacturer_keys:
+                    name = entry.assay_name + (" · " + key if entry.additional_assay_keys else "")
+                    choices[key] = {"name": name, "fields": list(fields)}
+        return choices
 
 
 def create_desktop_services(project_root: str | Path) -> DesktopAppServices:

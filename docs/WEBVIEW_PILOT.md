@@ -1,4 +1,4 @@
-# WebView2 · Windows-Paket 2.5.3
+# WebView2 · Windows-Paket 2.6.0
 
 Das Windows-Release umfasst alle acht Bereiche einschließlich Statistik, Diagnose und Monatsarchiv.
 Der Quellstart und der klassische Build bleiben standardmäßig bei Tk. Ein mit
@@ -12,11 +12,26 @@ Kein lokaler HTTP-Server. Keine neue Anmeldung außerhalb des gewählten Testbes
    lokalen Programmordner und bietet eine Desktopverknüpfung an.
 2. Für den Umstieg den bisherigen Analyzer-Ordner **oberhalb von** `rules`
    wählen. Für einen neuen Bestand den Vorschlag übernehmen. Ein fehlender oder
-   leerer Regelordner wird mit den 25 Standardregeln eingerichtet. Das gilt auch
+   leerer Regelordner wird mit 21 Standardregeln für 25 Herstellerkennungen eingerichtet. Das gilt auch
    beim Wechsel von einer vorhandenen Installation zu einem neuen Datenordner.
    Liegen dort bereits andere Daten, fragt das Setup vor dem Ergänzen nach.
 3. Danach über das Startmenü öffnen. Für ein Update das neue Setup ausführen,
    denselben Datenordner beibehalten. Die Deinstallation löscht diesen Bestand nicht.
+
+**Update von 2.5.3:** Unter **RuleSuite → Regelpaare prüfen** zeigt die Vorschau
+ANA Screen IgG, Anti-DFS70 IgG, Anti-Centromeres IgG und Anti-ENA ProfilePlus 1 IgG,
+soweit noch getrennt. Nur identische Paare ohne offene Bearbeitung werden nach
+„Sichern und zusammenführen“ umgestellt. Die Sicherung unter
+`storage/rulesuite/backup-…` enthält den bisherigen Katalog und alle aktiven
+Regeldateien. Zum Wiederherstellen bei geschlossener Anwendung den aktuellen
+Bestand sichern und die JSON-Dateien aus der Sicherung gemeinsam zurückkopieren.
+Die Ergebnisdatenbank bleibt unverändert.
+
+Neue Kennungen erscheinen unter **Änderungen**. „Bestehende Regel prüfen“ zeigt
+die Felder der betroffenen PDFs. Erst nach Zuordnung den Fall erneut verarbeiten.
+Bei anderem Layout eine eigene Regelvariante erstellen. Änderungen an einer
+gemeinsamen Regel gelten für alle angezeigten Kennungen; Prüfprofile, Chargen
+und Auswertungen bleiben je Kennung getrennt.
 
 Fehlt bei vorhandenen Regeln die `rules/index.json`, kann das Setup nach
 Bestätigung den **Standardkatalog** und fehlende Standarddateien ergänzen.

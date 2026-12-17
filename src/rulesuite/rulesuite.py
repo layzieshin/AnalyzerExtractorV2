@@ -15,7 +15,7 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any, Dict, List
 
-from src.assaycandidate.api import canonical_assay_key, load_known_assay_keys
+from src.assaycandidate.api import assay_bindings, canonical_assay_key, load_known_assay_keys
 from src.assaychooser.api import detect_assays
 from src.contentsplitter.api import AssayDescriptor, ContentSplitError, split_assay_sections, split_by_assay_name_and_key
 from src.extractor.api import extract_record
@@ -34,11 +34,28 @@ from .validation import _validate_draft_data
 __all__ = ["RuleSuite", "RuleSuiteError", "_validate_draft_data"]
 
 
+def compatible_headers(actual, expected, group):
+    if actual == expected:
+        return True
+    if not actual or not expected or actual.get("assay_name") != expected.get("assay_name"):
+        return False
+    return {actual.get("assay_key"), expected.get("assay_key")} <= set(map(canonical_assay_key, group))
+
+
+def _rule_group(index_path, key):
+    index = _read_json_object(index_path)
+    owner = assay_bindings(index).get(canonical_assay_key(key))
+    if owner:
+        return [owner[1]["assay_key"], *owner[1].get("additional_assay_keys", [])]
+    return [key, *index.get("inactive_groups", {}).get(key, [])]
+
+
 class RuleSuite:
     def create_draft(self, project_root: str, assay_key: str) -> Path:
         root = Path(project_root)
         index_path = root / "rules" / "index.json"
         ruleset = resolve_ruleset(assay_key, str(root / "rules"), str(index_path))
+        assay_key = ruleset.primary_assay_key
 
         draft_dir = root / "rules" / "drafts"
         draft_dir.mkdir(parents=True, exist_ok=True)
@@ -547,7 +564,13 @@ class RuleSuite:
                 sections = split_assay_sections(norm_text, known_keys=known, page_starts=page_starts)
             except ContentSplitError as exc:
                 raise RuleSuiteError("authoring_pdf_assay_header_ambiguous") from exc
-            assay_block, header = self._authoring_context(norm_lines, assay_key, sections=sections)
+            selected = canonical_assay_key(assay_key)
+            if not any(row.assay_key == selected for row in sections):
+                group = set(map(canonical_assay_key, _rule_group(index_path, assay_key)))
+                members = [row for row in sections if row.assay_key in group]
+                if len(members) == 1:
+                    selected = members[0].assay_key
+            assay_block, header = self._authoring_context(norm_lines, selected, sections=sections)
             detected = [section.assay_key for section in sections if section.assay_key in known]
         else:
             blocks = split_by_assay_name_and_key(norm_text, descriptors)
@@ -609,7 +632,8 @@ class RuleSuite:
             **({"strict": True} if strict else {}),
             **({"known_assay_keys": known_assay_keys} if known_assay_keys is not None else {}),
         )
-        if expected_header is not None and text_result.get("assay_header") != expected_header:
+        if expected_header is not None and not compatible_headers(
+                text_result.get("assay_header"), expected_header, _rule_group(root / "rules" / "index.json", assay_key)):
             raise RuleSuiteError("authoring_pdf_assay_header_incompatible")
         try:
             record = extract_record(text_result["assay_block"], ruleset)
@@ -628,7 +652,8 @@ class RuleSuite:
             "dedupe_version": getattr(record, "dedupe_version", ""),
             "dedupe_basis": getattr(record, "dedupe_basis", {}),
             "data": record.data,
-            **({"assay_header": text_result["assay_header"]} if strict else {}),
+            **({"assay_header": text_result["assay_header"],
+                "assay_block_sha256": hashlib.sha256(text_result["assay_block"].encode()).hexdigest()} if strict else {}),
         }
 
     def activate_draft(self, project_root: str, assay_key: str, draft_path: str, *,
@@ -644,6 +669,8 @@ class RuleSuite:
             rs = resolve_ruleset(assay_key, str(root / "rules"), str(root / "rules" / "index.json"))
             target = root / "rules" / rs.ruleset_file
             source_data = json.loads(payload.decode("utf-8")) if payload is not None else self.load_draft(draft_path)
+            if assay_key != rs.primary_assay_key or source_data.get("assay_key") != assay_key:
+                raise RuleSuiteError("draft_assay_key_mismatch")
             check = _validate_draft_data(source_data)
             if not check["ok"]:
                 raise RuleSuiteError(f"draft_invalid: {check['errors']}")
@@ -705,7 +732,9 @@ class RuleSuite:
         if not isinstance(assays, list):
             raise RuleSuiteError("index.assays must be list")
 
-        if any(canonical_assay_key(str(row.get("assay_key", ""))) == canonical_assay_key(assay_key_clean) for row in assays if isinstance(row, dict)):
+        reserved = index.get("inactive_groups", {})
+        if canonical_assay_key(assay_key_clean) in assay_bindings(index) or any(
+                canonical_assay_key(assay_key_clean) in map(canonical_assay_key, group) for group in reserved.values()):
             raise RuleSuiteError(f"assay_key_exists: {assay_key_clean}")
 
         safe_name = _safe_filename(assay_name_clean)
@@ -743,7 +772,13 @@ class RuleSuite:
             if identity_proof is not None and not resume_preparation:
                 from .identity_authoring import record_identity_activation
                 prepared_cases = record_identity_activation(root.resolve(), assay_key_clean, target, identity_proof)
-            assays.append({"assay_key": assay_key_clean, "ruleset_file": ruleset_file})
+            row = {"assay_key": assay_key_clean, "ruleset_file": ruleset_file}
+            if assay_key_clean in reserved:
+                row["additional_assay_keys"] = reserved.pop(assay_key_clean)
+                if not reserved:
+                    index.pop("inactive_groups")
+            assays.append(row)
+            assay_bindings(index)
             expected_index = json.dumps(index, indent=2, ensure_ascii=False).encode("utf-8")
             # Last authoritative publication: a worker cannot see the new ID
             # until both exact rule content and its tested decision are saved.

@@ -27,7 +27,7 @@ class Workspace:
              "diagnoses","diagnosis","diagnosisRetry","diagnosisDraft"}
     actions = {"overview", "import", "watch", "settings", "choosePath", "saveSettings", "saveAuto", "saveProfile",
                "saveInventory", "migrate", "report", "openReport", "findReport", "output", "changes",
-               "openSource", "findSource", "assign", "retry", "duplicates", "duplicate", "discard"}
+               "openSource", "findSource", "assign", "testShared", "linkShared", "retry", "duplicates", "duplicate", "discard"}
 
     def __init__(self, services, initials, active):
         self.s = services
@@ -198,7 +198,21 @@ class Workspace:
             if not case:
                 raise RequestError("Zuordnung veraltet.")
             binding={"store_path":self.store,"expected_identity_token":case.identity_token}
-            if action=="assign":
+            if action in ("testShared", "linkShared"):
+                index = args["index"]
+                if not 0 <= index < len(case.candidates):
+                    raise RequestError("Bitte einen Assay auswählen.")
+                candidate = case.candidates[index]
+                confirmation = None
+                if action == "linkShared":
+                    confirmation = args.get("token")
+                    if not confirmation:
+                        raise RequestError("Bitte die Regel zuerst prüfen.")
+                result = rules.check_shared_rule(case.case_id, **binding, source_assay_key=candidate.assay_key,
+                    expected_rule_sha256=candidate.rule_sha256, confirmation=confirmation)
+                if action == "testShared":
+                    return result
+            elif action=="assign":
                 candidate=case.candidates[args["index"]]
                 rules.confirm_identity_case(case.case_id,**binding,source_assay_key=candidate.assay_key,
                     expected_rule_sha256=candidate.rule_sha256,initialization=args["method"],assay_name=args["name"])
@@ -261,7 +275,7 @@ class Workspace:
             return {}
         if action in ("openReport","findReport","report"):
             return self._report(action,args,selection)
-        if action in ("changes","assign","openSource","findSource","retry"):
+        if action in ("changes","assign","testShared","linkShared","openSource","findSource","retry"):
             return self._changes(action,args,selection)
         if action in ("duplicates","duplicate","discard"):
             return self._duplicates(action,args)

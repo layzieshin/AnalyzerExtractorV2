@@ -105,14 +105,14 @@ jobs:
           dist = root / 'packaging/dist_output'
           delivery = pathlib.Path(os.environ['RUNNER_TEMP'], 'release-delivery')
           delivery.mkdir()
-          name = 'AnalyzerResultExtractorV2-v2.5.3-windows-x64.zip'
+          name = 'AnalyzerResultExtractorV2-v2.6.0-windows-x64.zip'
           package = delivery / name
           shutil.copyfile(dist / 'AnalyzerResultExtractorV2.zip', package)
           with zipfile.ZipFile(package) as z:
               assert z.testzip() is None
               prefix = 'AnalyzerResultExtractorV2/'
               info = json.loads(z.read(prefix+'build-info.json'))
-              assert info['version'] == '2.5.3' and info['base_commit'] == os.environ['GITHUB_SHA'] and info['dirty_snapshot'] is False, info['source_identity']
+              assert info['version'] == '2.6.0' and info['base_commit'] == os.environ['GITHUB_SHA'] and info['dirty_snapshot'] is False, info['source_identity']
               assert z.getinfo(prefix+'AnalyzerResultExtractorV2.exe').file_size > 0
               host = prefix + '_internal/AREWebView/'
               bundled = {n[len(host):]: hashlib.sha256(z.read(n)).hexdigest()
@@ -128,11 +128,13 @@ jobs:
                       assert z.read(host+n) == (root/'webclient/dist'/n.removeprefix('client/')).read_bytes()
               index = json.loads(z.read(prefix+'rules/index.json'))['assays']
               files = {r['ruleset_file'] for r in index}
-              assert len(files) == len({r['assay_key'] for r in index}) == len(index) == 25
+              assert len(files) == len({r['assay_key'] for r in index}) == len(index) == 21
+              keys = [k.casefold() for row in index for k in [row["assay_key"], *row.get("additional_assay_keys", [])]]
+              assert len(keys) == len(set(keys)) == 25
               allowed = files | {'index.json','template.json','README.md'}
               actual = {n.removeprefix(prefix+'rules/') for n in z.namelist() if n.startswith(prefix+'rules/') and not n.endswith('/')}
               assert actual == allowed, actual ^ allowed
-              approved = json.loads((root/'.github/release-rules-2.3.0.json').read_bytes())
+              approved = json.loads((root/'.github/release-rules-2.6.0.json').read_bytes())
               assert set(approved) == files | {'index.json'}
               for rel in allowed:
                   raw = z.read(prefix+'rules/'+rel)
@@ -140,13 +142,13 @@ jobs:
                   if rel in approved:
                       assert hashlib.sha256(raw).hexdigest() == approved[rel], rel
               assert not any(n.startswith(prefix + folder + '/') for folder in ('storage', 'output', 'input', 'jobs') for n in z.namelist() if not n.endswith('/'))
-          setup = dist / 'AnalyzerResultExtractorV2-v2.5.3-Setup-x64.exe'
+          setup = dist / 'AnalyzerResultExtractorV2-v2.6.0-Setup-x64.exe'
           assert setup.stat().st_size < 100_000_000 and setup.read_bytes()[:2] == b'MZ'
           installer = delivery / setup.name
           shutil.copyfile(setup, installer)
           sums = ''.join(hashlib.sha256(p.read_bytes()).hexdigest()+'  '+p.name+'\n' for p in (installer,package))
           (delivery/'SHA256SUMS').write_text(sums, encoding='utf-8')
-          print(f'{len(cases)} Windows tests passed; verified 25 rules and the application ZIP at {info["base_commit"]}.')
+          print(f'{len(cases)} Windows tests passed; verified 21 rules, 25 manufacturer IDs and the application ZIP at {info["base_commit"]}.')
       - uses: actions/upload-artifact@v4
         with:
           name: release-windows-x64

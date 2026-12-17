@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from .assaycandidate import (
+    assay_bindings,
     annotate_assay_candidates,
     canonical_assay_key,
     find_assay_candidates,
@@ -8,6 +9,7 @@ from .assaycandidate import (
 )
 
 __all__ = [
+    "assay_bindings",
     "annotate_assay_candidates",
     "canonical_assay_key",
     "find_assay_candidates",

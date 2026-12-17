@@ -2091,7 +2091,9 @@ class AnalyzerDesktopApp(tk.Tk):
                 key = str(getattr(item, "assay_key", "") or "")
                 name = str(getattr(item, "assay_name", "") or "").strip()
                 if key and name:
-                    names.setdefault(key, set()).add(name)
+                    ids = getattr(item, "manufacturer_keys", (key,))
+                    for identifier in ids:
+                        names.setdefault(identifier, set()).add(name + (" · " + identifier if len(ids) > 1 else ""))
             result["qc_assay_names"] = {key: next(iter(values)) for key, values in names.items() if len(values) == 1}
         except Exception:
             result["qc_configuration_error"] = "Assaynamen konnten nicht geladen werden. Prüfprofile bleiben an ihre Kennungen gebunden."
@@ -3173,8 +3175,10 @@ class AnalyzerDesktopApp(tk.Tk):
                     key = str(getattr(item, "assay_key", "") or "")
                     if key:
                         label = str(getattr(item, "assay_name", "") or "Assayname fehlt")
-                        assays.append((label, key))
-                        fields[key] = self._services.rules.list_fields(key)
+                        ids = getattr(item, "manufacturer_keys", (key,))
+                        for identifier in ids:
+                            assays.append((label + (" · " + identifier if len(ids) > 1 else ""), identifier))
+                            fields[identifier] = self._services.rules.list_fields(identifier)
             return state, assays, fields
 
         def loaded(payload):

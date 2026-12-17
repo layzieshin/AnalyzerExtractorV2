@@ -49,7 +49,7 @@ class Diagnostics:
         candidate = pair[1]
         if not candidate.assay_key or candidate.known_status != "unknown":
             raise RequestError("Neue Kennung nicht eindeutig belegt.")
-        if any(r.kind == "active" and r.assay_key == candidate.assay_key for r in rules.list_inventory()):
+        if any(r.kind == "active" and candidate.assay_key in r.manufacturer_keys for r in rules.list_inventory()):
             raise RequestError("Aktive Regel bitte direkt in der RuleSuite bearbeiten.")
         item = rules.create_draft_from_template_if_missing(candidate.assay_key,
             _name(candidate))

@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any, Dict, List
 from uuid import uuid4
 
-from src.assaycandidate.api import canonical_assay_key
+from src.assaycandidate.api import assay_bindings, canonical_assay_key
 
 from .required_fields import check_required_fields
 from .validation import _validate_draft_data
@@ -253,7 +253,9 @@ def _activation_baseline(root: Path, key: str) -> Dict[str, Any]:
     index = json.loads(index_bytes.decode("utf-8"))
     if not isinstance(index, dict) or not isinstance(index.get("assays"), list):
         raise AuthoringReadinessError("authoring_proof_active_mapping_invalid")
-    rows = [row for row in index.get("assays", []) if isinstance(row, dict) and canonical_assay_key(str(row.get("assay_key", ""))) == canonical_assay_key(key)]
+    bindings = assay_bindings(index)
+    binding = bindings.get(canonical_assay_key(key))
+    rows = [binding[1]] if binding else []
     if len(rows) > 1:
         raise AuthoringReadinessError("authoring_proof_active_mapping_ambiguous")
     if rows and str(rows[0].get("assay_key", "")).strip() != key:
@@ -262,10 +264,13 @@ def _activation_baseline(root: Path, key: str) -> Dict[str, Any]:
     active = _require_contained_active_ruleset(root, file_name) if rows else None
     if active is not None and (Path(file_name).name != file_name or active.parent != (root / "rules").resolve()):
         raise AuthoringReadinessError("authoring_proof_active_mapping_invalid")
-    known_keys = {canonical_assay_key(str(row.get("assay_key", ""))) for row in index["assays"] if isinstance(row, dict) and row.get("assay_key")}
+    known_keys = set(bindings)
+    aliases = rows[0].get("additional_assay_keys", []) if rows else index.get("inactive_groups", {}).get(key, [])
+    known_keys.update(map(canonical_assay_key, aliases))
     known_keys.add(canonical_assay_key(key))
     return {"index_path": str(index_path), "index_sha256": hashlib.sha256(index_bytes).hexdigest(),
             "known_assay_keys": sorted(known_keys), "section_keys": sorted(item for item in known_keys if not re.fullmatch(r"\([0-9a-f]{4}\)", item)),
+            **({"additional_assay_keys": aliases} if aliases else {}),
             "mode": "update" if rows else "create", "ruleset_file": file_name,
             "active_ruleset_path": str(active) if active else "",
             "active_ruleset_sha256": _sha256_file(active) if active else ""}
@@ -442,7 +447,7 @@ def _verify_authoring_proof_v2(root: Path, key: str, draft: Path, proof: Dict[st
             fields = [str(field["key"]) for field in data.get("extract_rules", {}).get("fields", []) if isinstance(field, dict) and field.get("key")]
         baseline = _activation_baseline(root, key)
         recorded = proof.get("activation_baseline", {})
-        binding_keys = ("mode", "ruleset_file", "active_ruleset_path", "active_ruleset_sha256")
+        binding_keys = ("additional_assay_keys", "mode", "ruleset_file", "active_ruleset_path", "active_ruleset_sha256")
         if not isinstance(recorded, dict) or any(baseline.get(field) != recorded.get(field) for field in binding_keys):
             errors.append("authoring_proof_active_mapping_changed")
         if not isinstance(recorded, dict) or recorded.get("section_keys") != baseline["section_keys"]:
@@ -474,7 +479,9 @@ def _verify_authoring_proof_v2(root: Path, key: str, draft: Path, proof: Dict[st
     if proof.get("secondary", {}).get("status") == "passed":
         if proof["secondary"].get("sha256") == proof.get("primary", {}).get("sha256"):
             errors.append("authoring_proof_secondary_must_differ")
-        if proof["secondary"].get("assay_header") != proof.get("primary", {}).get("assay_header"):
+        from .rulesuite import compatible_headers
+        if not compatible_headers(proof["secondary"].get("assay_header"), proof.get("primary", {}).get("assay_header"),
+                                  [key, *proof.get("activation_baseline", {}).get("additional_assay_keys", [])]):
             errors.append("authoring_proof_secondary_header_mismatch")
         errors.extend(_verify_source_state(root, proof["secondary"].get("source", {})))
     return {"ok": not errors, "errors": list(dict.fromkeys(errors)), "proof": proof}

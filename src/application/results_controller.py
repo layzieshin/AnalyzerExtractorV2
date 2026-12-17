@@ -134,8 +134,9 @@ def _named_rows(rows: list[dict[str, Any]], project_root: Path) -> list[dict[str
         if not name:
             if catalog is None:
                 try:
-                    catalog = {item.assay_key: item.assay_name.strip()
-                               for item in RuleSuiteController(project_root).list_inventory(kind="active")}
+                    catalog = {key: item.assay_name.strip()
+                               for item in RuleSuiteController(project_root).list_inventory(kind="active")
+                               for key in getattr(item, "manufacturer_keys", (item.assay_key,))}
                 except (OSError, ValueError, RuntimeError):
                     catalog = {}
             name = catalog.get(key, "")

@@ -95,7 +95,7 @@ def _webview_inputs() -> set[Path]:
     dist = root / "dist"
     paths = {root / name for name in ("package.json", "pnpm-lock.yaml", "tsconfig.json", "index.html",
                                        "vite.config.ts", "requirements-host.txt")}
-    paths.update(p for p in (root / "src").rglob("*") if p.suffix in {".vue", ".ts", ".css"})
+    paths.update(p for p in (root / "src").rglob("*") if p.suffix in {".vue", ".ts", ".css", ".svg"})
     entry = dist / "index.html"
     html = entry.read_text(encoding="utf-8")
     paths.add(entry)
@@ -131,6 +131,7 @@ def _build_webview(python: str, lib: Path) -> None:
     internal = APP_DIR / "_internal"
     target = internal / HOST_NAME
     _run([python, "-B", "-m", "PyInstaller", "--noconfirm", "--onedir", "--console",
+          "--icon", str(PROJECT_ROOT / "packaging/analyzer.ico"),
           "--name", HOST_NAME, "--specpath", str(work), "--workpath", str(work),
           "--distpath", str(internal), "--collect-all", "pythonnet", "--collect-all", "clr_loader",
           "--hidden-import", "clr", "--exclude-module", "webview",
@@ -238,6 +239,7 @@ def _product_inputs() -> list[dict[str, object]]:
     paths = {PROJECT_ROOT / "pyproject.toml", PROJECT_ROOT / "README.md", PROJECT_ROOT / "packaging" / "build_onedir.py"}
     paths.update(PROJECT_ROOT.glob("*.py"))
     paths.update(PROJECT_ROOT.glob("packaging/*.iss"))
+    paths.add(PROJECT_ROOT / "packaging/analyzer.ico")
     paths.update(PROJECT_ROOT.glob("packaging/windows_setup.py"))
     if (PROJECT_ROOT / "webclient/dist/index.html").is_file():
         paths.update(_webview_inputs())
@@ -333,6 +335,8 @@ def _run_pyinstaller(*, diet_experiment: bool = False) -> None:
         "--clean",
         "--onedir",
         "--windowed",
+        "--icon",
+        str(PROJECT_ROOT / "packaging/analyzer.ico"),
         "--name",
         APP_NAME,
         "--distpath",

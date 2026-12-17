@@ -282,7 +282,7 @@ class JobController:
             assay_descriptors: List[Any] = []
             selected_sections = {}
             for k in assay_keys:
-                rs = resolve_ruleset(k, str(rules_dir), index_path)
+                rs = resolve_ruleset(k, str(rules_dir), index_path, index_bytes=index_bytes)
                 assay_rulesets[k] = rs
                 if not rs.data.get("assay_name"):
                     raise RuntimeError(f"ruleset missing assay_name for {k}")
@@ -504,6 +504,7 @@ class JobController:
             "block_start": start, "block_end": end,
             "descriptors": [{"assay_key": a.assay_key, "assay_name": a.assay_name} for a in descriptors],
             "ruleset": ruleset.data, "ruleset_file": ruleset.ruleset_file,
+            **({"rule_binding": ruleset.binding} if ruleset.binding else {}),
             "rule_source_text": rule_text, "rule_sha256": ruleset.source_sha256 or self._hash_text(rule_text),
             "device_id": device_id, "parser_contract": "pymupdf_positional-v1", "normalizer_contract": "lines-v1",
         }

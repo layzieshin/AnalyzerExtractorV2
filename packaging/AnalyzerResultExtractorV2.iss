@@ -14,6 +14,7 @@
 [Setup]
 AppId=AnalyzerResultExtractorV2.User
 AppName=Analyzer Result Extractor
+SetupIconFile=analyzer.ico
 AppVersion={#ProductVersion}
 VersionInfoVersion={#ProductVersion}
 DefaultDirName={localappdata}\Programs\{#Product}

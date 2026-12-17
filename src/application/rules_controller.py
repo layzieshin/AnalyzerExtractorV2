@@ -49,7 +49,10 @@ from src.rulesuite.api import (
     list_fields,
     list_rulesuite_inventory,
     list_assay_identity_cases,
+    check_shared_rule,
     confirm_assay_identity_case,
+    consolidate_rules,
+    preview_consolidation,
     load_draft,
     locate_fields,
     move_field,
@@ -182,6 +185,10 @@ class RuleSuiteController:
                                         page_starts=page_starts)
         target = next((section for section in sections if section.assay_key == canonical_assay_key(key)), None)
         if target is None:
+            allowed = {canonical_assay_key(k) for k in self.manufacturer_keys(key)}
+            targets = [section for section in sections if section.assay_key in allowed]
+            target = targets[0] if len(targets) == 1 else None
+        if target is None:
             raise ValueError("authoring_pdf_assay_header_missing_or_ambiguous")
         return target.text
 
@@ -193,7 +200,7 @@ class RuleSuiteController:
         candidates = find_assay_candidates(str(normalized_text or ""))
         known_keys = load_known_assay_keys(str(self._project_root / "rules" / "index.json"))
         annotated = annotate_assay_candidates(candidates, known_keys)
-        names = {item.assay_key: item.assay_name for item in self.list_inventory(kind="active")}
+        names = {key: item.assay_name for item in self.list_inventory(kind="active") for key in item.manufacturer_keys}
         return tuple(_to_assay_candidate_item({**row, "assay_name": names.get(row.get("assay_key"), "")}) for row in annotated)
 
     def discover_assay_candidates_for_job(self, job_id: str) -> tuple[AssayCandidateItem, ...]:
@@ -214,7 +221,7 @@ class RuleSuiteController:
                     seen.add(candidate_id)
                 discovered.append(candidate)
         annotated = annotate_assay_candidates(discovered, known_keys)
-        names = {item.assay_key: item.assay_name for item in self.list_inventory(kind="active")}
+        names = {key: item.assay_name for item in self.list_inventory(kind="active") for key in item.manufacturer_keys}
         return tuple(_to_assay_candidate_item({**row, "assay_name": names.get(row.get("assay_key"), "")}) for row in annotated)
 
     def validate_rules_integrity(self) -> dict[str, Any]:
@@ -227,6 +234,18 @@ class RuleSuiteController:
 
     def save_draft(self, draft_path: str, data: dict[str, Any]) -> str:
         return save_draft(draft_path, data)
+
+    def preview_consolidation(self):
+        return preview_consolidation(str(self._project_root))
+
+    def consolidate_rules(self, token: str):
+        return consolidate_rules(str(self._project_root), token)
+
+    def manufacturer_keys(self, key: str) -> tuple[str, ...]:
+        for row in self.list_inventory(kind="active"):
+            if key in row.manufacturer_keys:
+                return row.manufacturer_keys
+        return (key,)
 
     def create_draft(self, assay_key: str) -> str:
         return create_draft(str(self._project_root), assay_key)
@@ -263,7 +282,7 @@ class RuleSuiteController:
         cases = self.list_identity_cases(store_path=store_path)
         if not cases:
             return []
-        active = {canonical_assay_key(item.assay_key) for item in self.list_inventory(kind="active") if item.valid}
+        active = {canonical_assay_key(key) for item in self.list_inventory(kind="active") if item.valid for key in item.manufacturer_keys}
         queue = {item.job_id: item for item in self._identity_jobs_reader()} if self._identity_jobs_reader is not None else {}
         jobs, result = {}, []
         for case in cases:
@@ -321,6 +340,14 @@ class RuleSuiteController:
         if case is None or (expected_identity_token is not None and case["identity_token"] != expected_identity_token):
             raise RuleSuiteError("identity_case_selection_changed")
         return case
+
+    def check_shared_rule(self, case_id, *, store_path, expected_identity_token, source_assay_key,
+                          expected_rule_sha256, confirmation=None):
+        case = self._identity_action_case(case_id, store_path=store_path, expected_identity_token=expected_identity_token)
+        paths = {row["source_id"]: self._identity_current_path(case, row) for row in case["sources"]}
+        return check_shared_rule(str(self._project_root), case_id, store_path=store_path,
+                                 expected_identity_token=expected_identity_token, source_assay_key=source_assay_key,
+                                 expected_rule_sha256=expected_rule_sha256, paths=paths, confirmation=confirmation)
 
     def get_identity_editor_context(self, case_id: str, *, store_path: str, expected_identity_token: str,
                                     source_id: str = "") -> dict[str, Any]:
@@ -607,7 +634,10 @@ class RuleSuiteController:
             from .results_controller import ResultsController
             reader = ResultsController(self._project_root, settings_provider=self._authoring_settings)._authoring_sources
         key = canonical_assay_key(assay_key)
-        return reader(matches_assay=lambda candidate: canonical_assay_key(candidate) == key)
+        others = {canonical_assay_key(k) for k in self.manufacturer_keys(assay_key)} - {key}
+        if others:
+            yield from reader(matches_assay=lambda candidate: canonical_assay_key(candidate) in others)
+        yield from reader(matches_assay=lambda candidate: canonical_assay_key(candidate) == key)
 
     def _require_authoring_proof(self, assay_key: str, draft_path: str) -> dict[str, Any]:
         report = self.verify_authoring_proof(assay_key, draft_path)
@@ -893,4 +923,5 @@ def _to_inventory_item(row: dict[str, Any]) -> RulesetInventoryItem:
         modified_at=str(row.get("modified_at") or ""),
         sha256=str(row.get("sha256") or ""),
         read_only=bool(row.get("read_only")),
+        additional_assay_keys=tuple(row.get("additional_assay_keys", [])),
     )

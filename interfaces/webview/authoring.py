@@ -18,6 +18,7 @@ class Studio:
         self.draft = self.discovery = self.pending = None
         self.entries = {uuid4().hex: r for r in self.rules.list_inventory()}
         return [{"id": key, "kind": r.kind, "type": r.display_type, "name": r.assay_name,
+                 "keys": list(r.manufacturer_keys),
                  "key": r.assay_key, "fields": r.field_count, "valid": r.valid, "error": r.error,
                  "file": Path(r.path).name, "modified": r.modified_at, "sha": r.sha256}
                 for key, r in self.entries.items()]
@@ -78,6 +79,15 @@ class Studio:
         rules = self.rules
         if action == "ruleList":
             return self.inventory()
+        if action == "ruleMergePreview":
+            result = rules.preview_consolidation()
+            self.pending = (uuid4().hex, result["token"])
+            return {"pairs": result["pairs"], "confirmation": self.pending[0]}
+        if action == "ruleMergeConfirm":
+            pending, self.pending = self.pending, None
+            if not isinstance(pending, tuple) or len(pending) != 2 or pending[0] != args.get("confirmation"):
+                raise RequestError("Bitte Vorschau neu laden.")
+            return rules.consolidate_rules(pending[1])
         if action == "ruleIntegrity":
             return rules.validate_rules_integrity()
         if action == "ruleLibrary":
@@ -94,8 +104,8 @@ class Studio:
             return result
         if action == "ruleCreate":
             key, name = args["key"].strip(), args["name"].strip()
-            if any(r.assay_key.strip("()").casefold() == key.strip("()").casefold()
-                   for r in rules.list_inventory() if r.kind in ("active", "draft")):
+            if any(k.strip("()").casefold() == key.strip("()").casefold()
+                   for r in rules.list_inventory() if r.kind in ("active", "draft") for k in r.manufacturer_keys):
                 raise RequestError("Kennung bereits vorhanden. Bitte bestehenden Eintrag öffnen.")
             if args.get("id"):
                 source = self._selected(args["id"])

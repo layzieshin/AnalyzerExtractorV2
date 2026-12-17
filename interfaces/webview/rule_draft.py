@@ -14,6 +14,7 @@ class Draft:
         self.rules = rules
         self.path = path
         self.undo = []
+        self.keys = ()
         self.redo = []
         self.document = self.proof = None
         self._refresh()
@@ -23,6 +24,8 @@ class Draft:
         self.revision = self.rules.draft_content_revision(self.path)
         self.data = self.rules.load_draft(self.path)
         self.key = self.data["assay_key"]
+        if self.key not in self.keys:
+            self.keys = self.rules.manufacturer_keys(self.key)
         self.check(self.ticket)
 
     def check(self, ticket):
@@ -39,7 +42,7 @@ class Draft:
                 self.document = self.proof = None
                 note = (note + " Die Vorschau ist nicht mehr aktuell. Bitte PDF neu laden.").strip()
         return {"ticket": self.ticket, "data": self.data, "undo": bool(self.undo), "redo": bool(self.redo),
-                "note": note, "document": preview}
+                "note": note, "document": preview, "keys": self.keys}
 
     def change(self, action, args):
         rules = self.rules

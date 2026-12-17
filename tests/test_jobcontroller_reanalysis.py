@@ -78,6 +78,23 @@ def _inline(monkeypatch):
                         reanalysis._extract_snapshot(source["current_pdf_path"], source, ruleset, device))
 
 
+def test_alias_reanalysis_preserves_old_measurement_and_original_rule(tmp_path, monkeypatch):
+    root, pdf, path, job, runs = _prepare(tmp_path, multiple=True)
+    before = get_result_run(_spec(path), runs[1])
+    (root / "rules/index.json").write_text(json.dumps({"assays": [
+        {"assay_key": "(1111)", "ruleset_file": "a.json", "additional_assay_keys": ["(2222)"]}]}))
+    (root / "rules/a.json").write_text(json.dumps(_rule(updated=True)))
+    _inline(monkeypatch)
+    _reanalyze(root, path, runs[1])
+    after = get_result_run(_spec(path), runs[1])
+    assert after["original_result"] == before["original_result"]
+    assert after["source_provenance"] == before["source_provenance"]
+    candidate = after["pending_revision"]["result"]
+    assert candidate["assay_key"] == "(2222)" and candidate["payload"]["value"] == "new2"
+    assert candidate["rule_binding"]["matched_key"] == "(2222)"
+    assert candidate["ruleset"]["assay_key"] == "(1111)"
+
+
 @pytest.mark.parametrize("legacy", [False, True])
 def test_selected_second_assay_reextracts_current_rule_exact_source_and_original_device(tmp_path, monkeypatch, legacy):
     root, pdf, path, job, runs = _prepare(tmp_path, multiple=True)

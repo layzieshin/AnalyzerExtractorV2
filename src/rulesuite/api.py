@@ -17,7 +17,11 @@ from .regex_builder import build_regex_from_builder_spec as _build_regex_from_bu
 from .regex_builder import suggest_builder_spec_from_selection as _suggest_builder_spec_from_selection
 from .regex_suggest import suggest_regex_from_selection as _suggest_regex_from_selection
 
+from .consolidation import consolidate_rules, preview_consolidation
+
 __all__ = [
+    "consolidate_rules",
+    "preview_consolidation",
     "RuleSuiteError",
     "HEADER_FIELD_KEYS",
     "AuthoringReadinessError",
@@ -53,6 +57,7 @@ __all__ = [
     "list_rulesets",
     "list_assay_identity_cases",
     "list_assay_identity_job_bindings",
+    "check_shared_rule",
     "confirm_assay_identity_case",
     "observe_assay_identity_changes",
     "list_rulesuite_inventory",
@@ -91,6 +96,11 @@ def list_assay_identity_cases(project_root: str, *, store_path: str) -> List[Dic
 def list_assay_identity_job_bindings(project_root: str) -> Dict[str, Dict[str, Any]]:
     from .identity_cases import list_assay_identity_job_bindings as _list
     return _list(project_root)
+
+
+def check_shared_rule(project_root: str, case_id: str, **kwargs):
+    from .identity_authoring import check_shared_rule as check
+    return check(project_root, case_id, **kwargs)
 
 
 def confirm_assay_identity_case(

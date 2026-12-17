@@ -231,6 +231,8 @@ def reanalyze_run(project_root: str | Path, store_spec: dict[str, str], run_id: 
         if not str(original.get("device_id") or "").strip():
             raise _failure("Das urspruengliche Geraet ist nicht nachgewiesen.")
         ruleset = resolve_ruleset(original["assay_key"], str(root / "rules"), str(root / "rules" / "index.json"))
+        if ruleset.binding:
+            snapshot["rule_binding"] = ruleset.binding
         snapshot.update(ruleset=ruleset.data, ruleset_file=ruleset.ruleset_file,
                         rule_source_text=ruleset.source_text, rule_sha256=ruleset.source_sha256)
         source = dict(state.get("source_provenance") or {})

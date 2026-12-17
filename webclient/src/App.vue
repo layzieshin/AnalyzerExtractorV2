@@ -31,7 +31,7 @@ async function change(){
 <template>
   <div v-if="!session" class="login">
     <form @submit.prevent="change">
-      <strong class="brand"><i>A</i> Analyzer</strong>
+      <strong class="brand"><img src="./analyzer.svg" alt="" width="34" height="34"> Analyzer</strong>
       <h1>Arbeitsbereich öffnen</h1>
       <div class="login-state" v-if="automatic!==undefined">Autovalidierung <b>{{automatic?'Ein':'Aus'}}</b></div>
       <p>Dein Kürzel wird bei der Validierung gespeichert.</p>

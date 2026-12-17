@@ -16,7 +16,7 @@ class Statistics:
     def _list(self, selected=""):
         self.ticket = ""
         self.cases = {uuid4().hex: c for c in self.results.list_qc_lots()}
-        return [dict(id=k, name=c.assay_name, device=c.device_name, lot=c.kit_lot,
+        return [dict(id=k, name=c.assay_name, identifier=c.assay_key, device=c.device_name, lot=c.kit_lot,
                      state=c.state, start=c.start_date, profiles=c.profile_options,
                      profile=c.profile_version_id, selected=c.lot_key == selected)
                 for k, c in self.cases.items()]

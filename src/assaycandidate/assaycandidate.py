@@ -95,15 +95,31 @@ def load_known_assay_keys(rules_index_path: str, *, index_bytes: bytes | None = 
     assays = payload.get("assays")
     if not isinstance(assays, list):
         return None
-    keys: set[str] = set()
-    for entry in assays:
+    try:
+        return set(assay_bindings(payload))
+    except ValueError:
+        return None
+
+
+def assay_bindings(index: dict) -> dict[str, tuple[str, dict]]:
+    """One canonical manufacturer ID -> (configured spelling, owning catalog row)."""
+    if not isinstance(index, dict) or not isinstance(index.get("assays"), list):
+        raise ValueError("invalid_assay_index")
+    configured = {}
+    for entry in index["assays"]:
         if not isinstance(entry, dict):
-            continue
-        raw_key = entry.get("assay_key")
-        if not isinstance(raw_key, str) or not raw_key.strip():
-            continue
-        keys.add(canonical_assay_key(raw_key))
-    return keys
+            raise ValueError("invalid_assay_entry")
+        extra = entry.get("additional_assay_keys", [])
+        if not isinstance(extra, list):
+            raise ValueError("invalid_additional_assay_keys")
+        for raw in [entry.get("assay_key"), *extra]:
+            if not isinstance(raw, str) or not raw.strip() or raw.strip() != raw:
+                raise ValueError("invalid_assay_key")
+            key = canonical_assay_key(raw)
+            if key in configured:
+                raise ValueError("assay_key_ambiguous_in_index")
+            configured[key] = (raw, entry)
+    return configured
 
 
 def canonical_assay_key(raw: str) -> str:

@@ -184,7 +184,7 @@ onUnmounted(()=>clearInterval(timer))
     <div class="studioGrid" :inert="busy">
       <div class="studioTop">
         <button @click="exit"><Icon name="left"/>{{identity?'Änderungen':'RuleSuite'}}</button>
-        <div class="ruleName"><small>ENTWURF · {{data.assay_key}}</small><h2 class="clip">{{data.assay_name}}</h2></div>
+        <div class="ruleName"><small>ENTWURF · {{edit.keys?.join(' · ')||data.assay_key}}</small><h2 class="clip">{{data.assay_name}}</h2></div>
         <button @click="guided=!guided">{{guided?'Direkter Editor':'Geführter Modus'}}</button>
         <button class="primary" @click="check" :disabled="!doc?.text||dirty">Regel prüfen</button>
         <button @click="modal='activate'" :disabled="!proof?.ready||dirty">Aktivieren</button>
@@ -331,6 +331,7 @@ onUnmounted(()=>clearInterval(timer))
         </div>
       </template>
       <template v-else-if="modal==='activate'">
+        <p v-if="edit.keys?.length>1">Diese Regel gilt für alle Kennungen: {{edit.keys.join(', ')}}</p>
         <p>{{data.assay_name}} · {{proof.mode==='update'?'Aktive Regel aktualisieren':'Neue Regel aktivieren'}}?</p>
         <p>{{proof.changes.length}} Änderungen · {{proof.secondary.status==='passed'?'Zweitprüfung bestanden':'Zweitprüfung noch offen'}}</p>
         <p v-if="identity">Danach kannst du diesen Fall unter „Änderungen“ erneut verarbeiten.</p>
