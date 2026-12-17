@@ -30,18 +30,26 @@ def _environment() -> dict[str, str]:
     return {k: v for k, v in os.environ.items() if not k.startswith("ARE_")}
 
 
-def _install(setup: Path, program: Path, data: Path | None, *, reject=False, confirm=False) -> None:
+def _install(setup: Path, program: Path, data: Path | None, *, reject: str = "", confirm=False) -> None:
     args = [str(setup), "/VERYSILENT", "/NORESTART", "/NOICONS", "/SUPPRESSMSGBOXES",
             "/NOCLOSEAPPLICATIONS", "/TASKS=", f"/DIR={program}"]
     if data:
         args.append(f"/DATADIR={data}")
     if confirm:
         args.append("/CONFIRMRULES=1")
-    process = subprocess.run(args, cwd=setup.parent, env=_environment(), timeout=150)
+    with tempfile.TemporaryDirectory(prefix="ARE setup check ") as folder:
+        log = Path(folder) / "setup.log"
+        process = subprocess.run([*args, f"/LOG={log}"], cwd=setup.parent, env=_environment(), timeout=150)
+        reason = ""
+        if process.returncode and log.is_file():
+            for line in log.read_text(encoding="utf-8-sig", errors="replace").splitlines():
+                if "PrepareToInstall failed: " in line:
+                    reason = line.split("PrepareToInstall failed: ", 1)[1].strip()
     if reject:
-        _check(process.returncode == 7, f"expected pre-install refusal, got {process.returncode}")
+        _check(process.returncode == 7 and reason.startswith(reject),
+               f"expected refusal '{reject}', got {process.returncode}: {reason}")
     else:
-        _check(process.returncode == 0, f"installation failed: {process.returncode}")
+        _check(process.returncode == 0, f"{setup.name} failed: {process.returncode}: {reason}")
 
 def _probe(program: Path, data: Path, source: Path) -> None:
     marker = (program / "are-data.path").read_text(encoding="utf-8-sig").strip()
@@ -80,7 +88,7 @@ def _check_data_roots(installer: Path, program: Path, source: Path, test: Path, 
     with (rules / second).open("ab") as stream:
         stream.write(b"\n ")
     before = _hashes(other)
-    _install(installer, program, None, reject=True)
+    _install(installer, program, None, reject="Regeln nicht geändert.")
     _check(_hashes(other) == before, "unconfirmed repair modified files")
     _install(installer, program, None, confirm=True)
     _check(_hashes(other) == {**before, f"rules/{first}": expected[first]}, "repair was not additive")
@@ -101,7 +109,7 @@ def _check_data_roots(installer: Path, program: Path, source: Path, test: Path, 
     (rules / "index.json").rename(rules / "saved-index.txt")
     before = _hashes(other)
     previous = marker.read_bytes()
-    _install(installer, program, other, reject=True)
+    _install(installer, program, other, reject="Regeln nicht geändert.")
     _check(_hashes(other) == before and marker.read_bytes() == previous, "declined repair redirected data")
     _install(installer, program, other, confirm=True)
     _check(_hashes(other) == {**before, "rules/index.json": expected["index.json"]},
@@ -126,7 +134,7 @@ def _qualify(setup: Path, source: Path, test: Path, *, registered: bool) -> None
     other.mkdir()
     (other / "keep.txt").write_bytes(b"untouched")
     before = _hashes(other)
-    _install(installer, program, other, reject=True)
+    _install(installer, program, other, reject="Regeln nicht geändert.")
     _check(before == _hashes(other) and not program.exists(), "unsafe directory was modified")
     _install(installer, program, data)
     _check(_hashes(data / "rules") == _hashes(source / "rules"), "wrong initial rules")
@@ -197,7 +205,7 @@ def _qualify_upgrades(setup: Path, source: Path, test: Path, previous: dict[str,
             victim = stale[0]
             before = victim.read_bytes()
             victim.write_bytes(b"modified test asset")
-            _install(setup, program, None, reject=True)
+            _install(setup, program, None, reject="Unbekannte oder veränderte WebView-Datei.")
             _check(victim.read_bytes() == b"modified test asset" and _installed_version(program) == chain[0]
                    and _hashes(data) == original, "modified file not protected")
             victim.write_bytes(before)

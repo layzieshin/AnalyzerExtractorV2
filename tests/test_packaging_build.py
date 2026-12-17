@@ -20,6 +20,23 @@ def _load_build_onedir():
     return module
 
 
+def test_setup_refusal_requires_the_expected_reason(tmp_path, monkeypatch):
+    module = runpy.run_path(str(Path(__file__).resolve().parents[1] / "packaging/windows_setup.py"))
+    setup, program = tmp_path / "test.exe", tmp_path / "App"
+
+    def refused(args, **kwargs):
+        log = Path(next(arg[5:] for arg in args if arg.startswith("/LOG=")))
+        log.write_text("12:00:00   PrepareToInstall failed: Regeln nicht geändert. Test", encoding="utf-8-sig")
+        return SimpleNamespace(returncode=7)
+
+    monkeypatch.setattr(subprocess, "run", refused)
+    module["_install"](setup, program, None, reject="Regeln nicht geändert.")
+    with pytest.raises(RuntimeError, match="got 7: Regeln nicht geändert"):
+        module["_install"](setup, program, None, reject="Unbekannte oder veränderte WebView-Datei.")
+    with pytest.raises(RuntimeError, match="test.exe failed: 7: Regeln nicht geändert"):
+        module["_install"](setup, program, None)
+
+
 def test_installed_root_is_separate_from_program_and_preserves_override(tmp_path, monkeypatch):
     import sys
     from src.runtime.api import resolve_app_root
