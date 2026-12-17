@@ -82,6 +82,95 @@ def test_status_beside_title_preserves_header_even_without_page_metadata():
     assert split_assay_sections(text)[0].text == text
 
 
+def test_standalone_status_before_repeated_title_keeps_first_line_and_both_pages():
+    name = "Anti-Parvovirus B19 IgG"
+    head = ["Validationskriterien erfüllt", name, *_report_head(name, "c5fe")[1:]]
+    first = head + ["Kit LOT1", name, "Diagramm"]
+    text = "\n".join(first + head + ["Kombinierter Bericht", name, "Measured: 73"])
+    section, = split_assay_sections(text, page_starts=(0, len(first)))
+    assert (section.assay_key, section.start, section.end, section.text) == ("(c5fe)", 0, len(text), text)
+
+
+@pytest.mark.parametrize("title", [
+    ["Validationskriterien erfüllt", "Long", "Assay", "IgG"],
+    ["Long Assay", "IgG", "Validationskriterien erfüllt"],
+    ["Long Assay IgG", "Validationskriterien erfüllt"],
+    ["Long", "Assay Validationskriterien erfüllt", "IgG"],
+    ["Validationskriterien erfüllt Long Assay IgG"],
+    ["Long", "Validationskriterien erfüllt Assay", "IgG"],
+])
+def test_layout_changes_keep_source_until_next_assay_on_same_page(title):
+    head = _report_head("Long Assay IgG")
+    first = head + ["Lot: 1"]
+    body = ["Graph", "Long Assay IgG", "Second page"]
+    last = title + head[1:] + ["Measured: 73", "Other assay"]
+    other = ["Validationskriterien erfüllt", "Other assay", *_report_head("Other assay", "face")[1:]]
+    text = "\n".join(first + body + last + other)
+    a, b = split_assay_sections(text, page_starts=(0, len(first), len(first + body)), known_keys=("(1111)",))
+    assert a.text == text[a.start:a.end] == "\n".join(first + body + last)
+    assert b.text == text[b.start:b.end] == "\n".join(other)
+    assert (a.assay_key, b.assay_key) == ("(1111)", "(face)")
+
+
+def test_optional_status_must_agree_on_all_repeated_pages():
+    head = ["Assay A", *_report_head()[1:]]
+    wrapped = ["Assay", "A", *head[1:]]
+    text = "\n".join(head + wrapped)
+    section, = split_assay_sections(text, page_starts=(0, len(head)))
+    assert section.text == text
+    with pytest.raises(ContentSplitError, match="reason=status; page=3"):
+        split_assay_sections(text + "\n" + "\n".join(_report_head()),
+                             page_starts=(0, len(head), len(head + wrapped)))
+
+
+@pytest.mark.parametrize(("old", "new", "reason"), [
+    ("P1", "P2", "plate"), ("12:30:00", "12:30:01", "time"),
+    ("01.01.2026", "02.01.2026", "date"), ("Operator", "Other", "operator"),
+    ("erfüllt", "nicht erfüllt", "status"), ("3,500", "3,600", "metadata"),
+    ("450nm", "460nm", "metadata"),
+])
+def test_repeated_standalone_header_reports_changed_measurement(old, new, reason):
+    first = ["Validationskriterien erfüllt", "Assay A", *_report_head()[1:]]
+    second = [line.replace(old, new) for line in first]
+    with pytest.raises(ContentSplitError, match=rf"reason={reason}; page=3"):
+        split_assay_sections("\n".join(first + ["Graph"] + second), page_starts=(0, len(first), len(first) + 1))
+
+
+@pytest.mark.parametrize("cut", [1, 2, 3, 4])
+def test_standalone_status_header_cannot_span_pages_even_on_first_measurement(cut):
+    rows = ["Validationskriterien erfüllt", "Assay A", *_report_head()[1:]]
+    with pytest.raises(ContentSplitError, match="reason=page_break; page=2"):
+        split_assay_sections("\n".join(rows), page_starts=(0, cut))
+
+
+@pytest.mark.parametrize("title", [
+    ["Assay B"],
+    ["Validationskriterien nicht erfüllt", "Assay A Validationskriterien erfüllt"],
+    ["Validationskriterien erfüllt", "Validationskriterien nicht erfüllt", "Assay A"],
+    ["Assay A Validationskriterien nicht erfüllt", "Validationskriterien erfüllt"],
+])
+def test_invalid_measurement_must_not_fall_back_to_a_caption_or_bare_test(title):
+    rows = ["Assay A", "Graph", *title, *_report_head()[1:]]
+    with pytest.raises(ContentSplitError, match="assay_header_ambiguous.*page=2"):
+        split_assay_sections("\n".join(rows), page_starts=(0, 2))
+
+
+def test_new_measurement_without_test_line_cannot_leak_into_previous_assay():
+    first = _report_head() + ["Measured: 1"]
+    orphan = _report_head("Other", "face")[:-1] + ["Measured: 2"]
+    with pytest.raises(ContentSplitError, match="reason=orphan; page=2"):
+        split_assay_sections("\n".join(first + orphan), page_starts=(0, len(first)))
+
+
+@pytest.mark.parametrize("title", [["Assay A (1111)"], ["Assay A", "(1111)"]])
+@pytest.mark.parametrize("with_test", [False, True])
+def test_explicit_legacy_title_can_identify_metadata(title, with_test):
+    head = _report_head()
+    text = "\n".join(title + head[1:4 if with_test else 3] + ["Value: 1"])
+    section, = split_assay_sections(text, page_starts=(0,))
+    assert section.assay_key == "(1111)" and section.text == text
+
+
 def _wrapped_head(name="Anti-Chlamydia pneumoniae IgA", key="238a", **kwargs):
     head = _report_head(name=name, key=key, **kwargs)
     prefix, suffix = name.rsplit(" ", 1)

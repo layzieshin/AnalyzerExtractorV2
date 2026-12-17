@@ -17,6 +17,34 @@ def studio(root):
     return services, call
 
 
+def test_different_measurements_stop_import_and_show_physical_page_in_editor(tmp_path):
+    import fitz
+    from src.application.api import friendly_processing_message
+    from src.jobcontroller.api import submit
+
+    root = _setup_project(tmp_path)
+    _v2_draft(root)
+    pdf = root / "different.pdf"
+    with fitz.open() as document:
+        for time in ("12:30:00", None, "12:32:00"):
+            page = document.new_page()
+            if time:
+                page.insert_text((40, 50), "\n".join([
+                    "Validationskriterien erfüllt", "Assay A", f"Plattenname: P01 Zeit: {time}",
+                    "Anwender: Operator Datum: 01.01.2026", r"Test: C:\Assays\Assay A.asy (1111)", "Lot: A1"]))
+        document.save(pdf)
+    imported = submit(str(pdf), str(root), sqlite_path=str(root / "isolated.sqlite"), device_id="SYNTHETIC")
+    assert imported.status == "FAILED" and not imported.details.get("writes")
+    hint = friendly_processing_message(imported.details["error"])
+    assert "Seite 3" in hint and "Messzeit" in hint and "getrennte PDFs" in hint
+    _, call = studio(root)
+    row = next(i for i in call("List") if i["kind"] == "draft")
+    initial = call("Open", id=row["id"])
+    doc = call("Pdf", pdf=pdf, ticket=initial["ticket"])["document"]
+    assert doc["textHint"] == hint
+    assert not doc["text"] and not doc["rows"] and doc["page"]
+
+
 def test_select_capture_edit_and_history(tmp_path):
     root = _setup_project(tmp_path)
     draft = Path(_v2_draft(root))

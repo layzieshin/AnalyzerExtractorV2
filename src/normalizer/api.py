@@ -17,11 +17,10 @@ def normalize_lines(lines: List[str]) -> List[str]:
 
 
 def normalize_pages(pages: Iterable[Sequence[str]]) -> tuple[list[str], tuple[int, ...]]:
-    """Keep the legacy normalized text while recording line starts of nonempty PDF pages."""
+    """Keep text unchanged. Empty pages share the next start so PDF numbering survives."""
     lines: list[str] = []
     starts: list[int] = []
     for page in pages:
-        if page:
-            starts.append(len(lines))
-            lines.extend(page)
+        starts.append(len(lines))
+        lines.extend(page)
     return normalize_lines(lines), tuple(starts)
