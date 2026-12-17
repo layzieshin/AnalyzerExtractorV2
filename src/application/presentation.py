@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+import re
 from pathlib import Path
 
 _PROC_REGISTERED = "REGISTERED"
@@ -61,6 +62,26 @@ def map_ingestion_display_status(
     return proc or "Unbekannt"
 
 
+def _header_conflict(reason: str, page: str | None) -> str:
+    where = f"Seite {page}: " if page else ""
+    changed = {
+        "plate": "andere Platte", "time": "andere Messzeit", "date": "anderes Messdatum",
+        "operator": "anderer Anwender", "status": "abweichender Validierungsstatus",
+        "metadata": "abweichende Messdaten",
+    }
+    if reason in changed:
+        return f"{where}Gleiche Assaykennung, {changed[reason]}. Bitte die Messungen als getrennte PDFs exportieren."
+    problem = {
+        "page_break": "Der Messkopf ist über zwei Seiten verteilt.",
+        "identity": "Assayname und Kennung sind nicht eindeutig zugeordnet.",
+        "title": "Assayname oder Validierungsstatus im Messkopf ist nicht eindeutig.",
+        "orphan": "Ein weiterer Messkopf hat keine zugehörige Testzeile.",
+        "incomplete": "Ein wiederholter Messkopf ist unvollständig.",
+        "repetition": "Der Messkopf wiederholt sich innerhalb einer Seite.",
+    }.get(reason, "Die Messköpfe sind nicht eindeutig.")
+    return f"{where}{problem} Bitte den PDF-Export prüfen."
+
+
 def friendly_processing_message(technical_detail: str) -> str:
     detail = str(technical_detail or "").strip()
     if not detail:
@@ -69,6 +90,9 @@ def friendly_processing_message(technical_detail: str) -> str:
         return "Die PDF-Datei wurde nicht gefunden."
     if detail == "no_assay_detected":
         return "Im PDF wurde kein passender Assay erkannt."
+    conflict = re.fullmatch(r"content_split_failed: assay_header_ambiguous; reason=(\w+)(?:; page=(\d+))?", detail)
+    if conflict:
+        return _header_conflict(*conflict.groups())
     if detail == "assay_identity_change_pending":
         return "Neue Herstellerkennung – bitte unter Änderungen zuordnen."
     if detail == "validation_failed":

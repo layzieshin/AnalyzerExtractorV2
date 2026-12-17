@@ -333,8 +333,8 @@ onUnmounted(()=>{clearInterval(timer);resetBuilderWindow()})
         </section>
       </div>
       <div class="studioFoot" :class="{bad:error||doc&&!doc.text}">
-        <span class="clip" :role="error&&!modal?'alert':'status'">{{busy?'Wird verarbeitet …':error||
-          (doc&&!doc.text?'Kein eindeutiger Assayabschnitt. Bitte PDF und Kennung prüfen.':message||'Bereit')}}</span>
+        <span :class="{clip:!doc?.textHint}" :role="error&&!modal?'alert':'status'">{{busy?'Wird verarbeitet …':error||
+          (doc&&!doc.text?doc.textHint||'Kein eindeutiger Assayabschnitt. Bitte PDF und Kennung prüfen.':message||'Bereit')}}</span>
         <button v-if="proof" :disabled="dirty" @click="modal='release'">Prüfnachweis</button>
         <span v-else-if="doc">{{doc.rows.filter((r:any)=>r.matched).length}} / {{fields.length}} Treffer</span>
       </div>

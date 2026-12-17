@@ -1,4 +1,4 @@
-# WebView2 · Windows-Paket 2.6.2
+# WebView2 · Windows-Paket 2.6.3
 
 Das Windows-Release umfasst alle acht Bereiche einschließlich Statistik, Diagnose und Monatsarchiv.
 Der Quellstart und der klassische Build bleiben standardmäßig bei Tk. Ein mit
@@ -18,7 +18,7 @@ Kein lokaler HTTP-Server. Keine neue Anmeldung außerhalb des gewählten Testbes
 3. Danach über das Startmenü öffnen. Für ein Update das neue Setup ausführen,
    denselben Datenordner beibehalten. Die Deinstallation löscht diesen Bestand nicht.
 
-**Update auf 2.6.2:** Alle Analyzer-Instanzen schließen, auch an anderen
+**Update auf 2.6.3:** Alle Analyzer-Instanzen schließen, auch an anderen
 Arbeitsplätzen mit gemeinsamem Regelordner. Setup starten und den bisherigen
 Datenordner beibehalten. Kein ZIP über die Installation entpacken.
 Vor der Installation wird der gesamte vorhandene Inhalt von `rules` inklusive
@@ -38,7 +38,7 @@ prüfen. Die Regelsicherung ersetzt kein Backup der Ergebnisdatenbank.
 
 **Ältere Updates:** Ist nach dem Wechsel von 2.5.3 auf 2.6.0 die Meldung
 „WebView-Client unvollständig“ erschienen, die Anwendung schließen und das
-Setup von 2.6.2 über die bestehende Installation ausführen. Dasselbe Datenverzeichnis
+Setup von 2.6.3 über die bestehende Installation ausführen. Dasselbe Datenverzeichnis
 auswählen. Die vorherige Deinstallation ist nicht erforderlich. Veraltete
 WebView-Dateien werden nur bei bestätigter Herkunft und passender Prüfsumme
 entfernt. Unbekannte Dateien im Clientordner blockieren das Update; keine

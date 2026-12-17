@@ -725,7 +725,8 @@ def test_authoring_same_pdf_bytes_activate_import_and_preview_share_exact_sectio
     assert load_draft(draft)["assay_name"] == name
 
 
-def test_report_continuation_agrees_in_import_editor_archive_and_preserves_old_source(tmp_path):
+@pytest.mark.parametrize("layout_change", [False, True])
+def test_report_continuation_agrees_in_import_editor_archive_and_preserves_old_source(tmp_path, layout_change):
     import hashlib
     import fitz
     from src.jobcontroller.api import inspect_pdf_archive_identity, submit
@@ -742,14 +743,16 @@ def test_report_continuation_agrees_in_import_editor_archive_and_preserves_old_s
     header = ["Assay A Validationskriterien erfüllt", "Plattenname: P01 Zeit: 12:30:00",
               "Anwender: Operator Datum: 01.01.2026", r"Test: C:\Assays\Assay A.asy (1111)"]
     pdf = root / "repeated.pdf"
+    first = ["Validationskriterien erfüllt", "Assay A", *header[1:]] if layout_change else header
+    following = ["Assay", "A", "Validationskriterien erfüllt", *header[1:]] if layout_change else header
     with fitz.open() as doc:
-        for lines in [header + ["Lot: A1", "Assay A"], header + ["Measured: 73"]]:
+        for lines in [first + ["Lot: A1", "Assay A"], following + ["Measured: 73"]]:
             doc.new_page().insert_text((40, 50), "\n".join(lines))
         doc.save(pdf)
     context = service.load_authoring_pdf_context(str(pdf))
-    assert context["page_starts"] == (0, 6)
+    assert context["page_starts"] == (0, len(first) + 2)
     text = context["normalized_text"]
-    expected = "\n".join(header + ["Lot: A1", "Assay A"] + header + ["Measured: 73"])
+    expected = "\n".join(first + ["Lot: A1", "Assay A"] + following + ["Measured: 73"])
     assert text == expected
     assert service.derive_assay_block(text, "(1111)", "Assay A", page_starts=context["page_starts"],
                                       known_assay_keys=context["known_assay_keys"]) == expected

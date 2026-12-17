@@ -1,6 +1,9 @@
 # PDF Ergebnis-Extractor (Projekt)
 
-- Projektversion: **2.6.1** · [Windows-Setup und portable Alternative](docs/WEBVIEW_PILOT.md)
+- Projektversion: **2.6.3** · [Windows-Setup und portable Alternative](docs/WEBVIEW_PILOT.md)
+
+Für das Update von 2.6.2 das Setup ausführen und denselben Datenordner wählen.
+Fehlgeschlagene Berichte nach dem Update unter **Diagnose → Erneut versuchen** einzeln neu verarbeiten.
 
 Update von 2.4.1: Alle Instanzen schließen und den bisherigen Programm- und Datenbestand sichern.
 Das ZIP separat entpacken. Im Programmordner nur `AnalyzerResultExtractorV2.exe`, den gesamten

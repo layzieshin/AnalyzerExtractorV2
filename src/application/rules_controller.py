@@ -9,7 +9,7 @@ from typing import Any
 from collections.abc import Callable, Iterator
 
 from src.assaycandidate.api import annotate_assay_candidates, canonical_assay_key, find_assay_candidates, load_known_assay_keys
-from src.contentsplitter.api import split_assay_sections
+from src.contentsplitter.api import ContentSplitError, split_assay_sections
 from src.jobcontroller.api import get_job_diagnostic_sources, get_job_evidence
 from src.normalizer.api import normalize_pages
 from src.parser.api import parse
@@ -754,6 +754,8 @@ class RuleSuiteController:
                 # A readable original remains useful for authoring even when no
                 # safe text section can be derived. Never substitute full text.
                 out = {"assay_block": "", "detected_assays": [], "text_error": str(exc)}
+                if isinstance(exc.__cause__, ContentSplitError):
+                    out["text_hint"] = friendly_processing_message(str(exc.__cause__))
         return {**out, "pdf_path": str(path), "source_sha256": source_hash}
 
     def test_regex(

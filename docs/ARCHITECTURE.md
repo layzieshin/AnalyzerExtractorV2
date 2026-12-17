@@ -7,14 +7,18 @@ AnalyzerResultExtractorV2 bleibt eine eigenstaendige Windows-Anwendung fuer PDF-
 ## Laufzeitbild
 
 Der Import, die strikte Regelprüfung und die Archivprüfung verwenden dieselben
-Assayabschnitte. Der Berichtstitel einschließlich einer daneben gedruckten
-Validierungsmeldung gehört zum Abschnitt, ebenso die Kopfzeilen vor `Test:`.
-Auch ein zweizeiliger Titel zählt, wenn beide Teile zusammen exakt den Namen
-der `.asy`-Datei ergeben und direkt vor den vollständigen Zeilen für Platte/Zeit
-und Anwender/Datum stehen. Der Status darf neben einem der beiden Teile stehen.
+Assayabschnitte. Zum Messkopf gehören der vollständige Titel, Platte/Zeit,
+Anwender/Datum und die zugehörige `Test:`-Zeile. Die zusammenhängenden Titelzeilen
+müssen zusammen exakt den Namen der `.asy`-Datei ergeben. Der optionale Status
+darf neben einem Titelteil oder in einer eigenen Zeile direkt vor oder nach
+dem Titel stehen. Der Abschnitt beginnt mit der ersten zugehörigen Zeile.
 Der Abgleich verändert weder Text noch Offsets und reicht nicht über Seitengrenzen.
-Ein vollständiger, identischer Messkopf am Anfang einer späteren PDF-Seite
-setzt den unmittelbar vorherigen Assay fort. Ohne Seitenbeleg, bei abweichenden
+Ein vollständiger Messkopf am Anfang einer späteren PDF-Seite setzt den
+unmittelbar vorherigen Assay fort, wenn höchstens Titelumbruch oder Statusposition
+variieren. Eine Seite ohne neuen Kopf gehört weiterhin zum laufenden Abschnitt.
+Stehen Platte/Zeit und Anwender/Datum zusammen ohne Testzeile oder explizite
+Kennung, stoppt der Import vor der Speicherung. Die Seitenangabe zählt auch
+leere Seiten mit. Ohne Seitenbeleg, bei abweichenden
 Messdaten oder nach einem anderen Assay werden doppelte Kennungen nicht vereinigt.
 Seitenanfänge sind zusätzliche Positionsangaben und ändern weder den normalisierten
 Text noch die für frühere Neuanalysen eingefrorenen Grenzen und Prüfsummen.

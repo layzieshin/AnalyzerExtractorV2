@@ -17,6 +17,7 @@ class RuleDocument:
         self.path = source["pdf_path"]
         self.digest = source["source_sha256"]
         self.text = source["assay_block"]
+        self.text_hint = source.get("text_hint", "")
         self.file = Path(path).name
         self._pages = OrderedDict()
         self._lock = Lock()
@@ -83,7 +84,7 @@ class RuleDocument:
     def show(self, path, group=1):
         rows = self.rules.locate_fields(path, self.text, group=group)["results"] if self.text else []
         spans = {r["key"]: r["span"] for r in rows if r.get("matched") and r.get("span")}
-        return {"text": self.text, "file": self.file, "rows": rows, **self.page(0, spans)}
+        return {"text": self.text, "textHint": self.text_hint, "file": self.file, "rows": rows, **self.page(0, spans)}
 
     def suggest(self, start, end):
         text = self.text
