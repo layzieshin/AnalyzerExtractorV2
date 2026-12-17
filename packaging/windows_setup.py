@@ -156,6 +156,71 @@ def _qualify(setup: Path, source: Path, test: Path, *, registered: bool) -> None
         _check(_hashes(data) == old, "uninstall modified user files")
         print("[setup] uninstall preserved user files", flush=True)
 
+def _previous_setups() -> dict[str, Path]:
+    """Use only the two pinned, published installers on the disposable Windows runner."""
+    pins = {
+        "2.5.3": "f2b94281a7a4d7402a7d3abdbe15414305dbd662a376a1252e9bc3be855dcf45",
+        "2.6.0": "da08807be5cb3eb29435ef8658337c8a6660ce34e2962f65db4307519a500bdc",
+    }
+    directory = Path(os.environ["ARE_UPGRADE_SETUPS"])
+    installers = {}
+    for version, digest in pins.items():
+        path = directory / f"{PRODUCT}-v{version}-Setup-x64.exe"
+        with path.open("rb") as stream:
+            _check(hashlib.file_digest(stream, "sha256").hexdigest() == digest, f"invalid setup {version}")
+        installers[version] = path
+    return installers
+
+
+def _installed_version(program: Path) -> str:
+    return json.loads((program / "build-info.json").read_bytes())["version"]
+
+
+def _qualify_upgrades(setup: Path, source: Path, test: Path, previous: dict[str, Path], *, registered: bool):
+    target = _installed_version(source)
+    for chain in (("2.5.3",), ("2.5.3", "2.6.0")):
+        folder = test / ("upgrade-" + "-".join(chain))
+        folder.mkdir()
+        program, data = folder / "App", folder / "Existing Data"
+        _install(previous[chain[0]], program, data)
+        _check(_installed_version(program) == chain[0], "wrong starting version")
+        assets = program / "_internal/AREWebView/client/assets"
+        stale = [p for p in assets.iterdir() if not (source / p.relative_to(program)).exists()]
+        _check(len(stale) == 2, "upgrade fixture does not exercise both stale client files")
+        (data / "storage").mkdir(exist_ok=True)
+        (data / "storage/user.sqlite").write_bytes(b"synthetic data sentinel")
+        with (data / "rules/Anti-MPO IgG.json").open("ab") as stream:
+            stream.write(b"  ")
+        original = _hashes(data)
+        if len(chain) == 1:
+            # Unknown or modified assets must refuse the update before any writes.
+            victim = stale[0]
+            before = victim.read_bytes()
+            victim.write_bytes(b"modified test asset")
+            _install(setup, program, None, reject=True)
+            _check(victim.read_bytes() == b"modified test asset" and _installed_version(program) == chain[0]
+                   and _hashes(data) == original, "modified file not protected")
+            victim.write_bytes(before)
+            print("[setup] refused modified legacy asset before update", flush=True)
+        for version in chain[1:]:
+            _install(previous[version], program, None)
+            _check(_installed_version(program) == version and all(p.exists() for p in stale),
+                   "did not reproduce the broken intermediate client")
+        _install(setup, program, None)
+        _check(_installed_version(program) == target, "update version mismatch")
+        _check(not any(p.exists() for p in stale) and not list(program.glob("are-upgrade-*")),
+               "retired client assets remain")
+        _check(_hashes(data) == original, "cross-version update modified user data")
+        _probe(program, data, source)
+        if registered:
+            uninstaller, = program.glob("unins*.exe")
+            subprocess.run([str(uninstaller), "/VERYSILENT", "/NORESTART", "/SUPPRESSMSGBOXES"],
+                           cwd=test, timeout=120, check=True, env=_environment())
+            _check(not (program / (PRODUCT + ".exe")).exists(), "upgrade uninstall incomplete")
+        _check(_hashes(data) == original, "upgrade verification or uninstall modified user data")
+        print(f"[setup] {' -> '.join((*chain, target))}: WebView, assets and user files passed", flush=True)
+
+
 def build_and_qualify(source: Path, version: str) -> None:
     compiler = Path(os.environ["ARE_ISCC"]).resolve(strict=True)
     bootstrapper = Path(os.environ["ARE_WEBVIEW_BOOTSTRAPPER"]).resolve(strict=True)
@@ -188,5 +253,7 @@ def build_and_qualify(source: Path, version: str) -> None:
             subprocess.run([*args, "/DSandboxCheck=1", f"/O{sandbox}", str(script)], check=True, timeout=240)
             candidate = sandbox / output.name
         _qualify(candidate, source, test, registered=hosted)
+        if hosted:
+            _qualify_upgrades(delivery, source, test, _previous_setups(), registered=True)
         shutil.copyfile(delivery, output)
     print(f"[setup] verified installer: {output}", flush=True)

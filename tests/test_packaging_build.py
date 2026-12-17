@@ -80,6 +80,33 @@ def test_webview_failure_distinguishes_download_mark_without_changing_it(tmp_pat
     assert b"ZoneId=3" in zone.read_bytes()
 
 
+def test_frozen_smoke_rejects_stale_client_even_if_new_files_are_correct(tmp_path, monkeypatch):
+    import sys
+    from interfaces.tk import test_app
+
+    host = tmp_path / "_internal/AREWebView"
+    assets = host / "client/assets"
+    assets.mkdir(parents=True)
+    files = {"client/index.html": b"html", "client/assets/index-latest.js": b"js"}
+    for name, payload in files.items():
+        (host / name).write_bytes(payload)
+    (tmp_path / "build-info.json").write_text(json.dumps({"webview": {
+        name: hashlib.sha256(payload).hexdigest() for name, payload in files.items()}}))
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "ARE.exe"))
+    monkeypatch.setenv("ARE_SMOKE_EXIT", "1")
+    for key in ("ARE_WEBVIEW", "ARE_LEGACY_UI", "ARE_HOME"):
+        monkeypatch.delenv(key, raising=False)
+    calls = []
+    monkeypatch.setattr(test_app, "run_startup_smoke_check", calls.append)
+    test_app.run_entry(tmp_path / "test_app_main.py")
+    assert len(calls) == 1
+    (assets / "index-previous.js").write_bytes(b"old")
+    with pytest.raises(RuntimeError, match="WebView-Client"):
+        test_app.run_entry(tmp_path / "test_app_main.py")
+    assert len(calls) == 1
+
+
 def test_frozen_webview_rejects_missing_or_damaged_script(tmp_path):
     from interfaces.webview.desktop import _check_packaged_client
 

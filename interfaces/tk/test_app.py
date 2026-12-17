@@ -1482,6 +1482,9 @@ def _webview_requested() -> bool:
 def run_entry(module_file: str | Path) -> None:
     app_root = resolve_app_root(Path(module_file))
     if os.getenv("ARE_SMOKE_EXIT", "").strip() == "1":
+        if getattr(sys, "frozen", False) and _webview_requested():
+            from interfaces.webview.desktop import _check_packaged_client, host_command
+            _check_packaged_client(host_command()[1])
         run_startup_smoke_check(app_root)
     elif os.getenv("ARE_START_RULE_EDITOR", "").strip() == "1":
         from rule_editor_main import RuleEditorWindow

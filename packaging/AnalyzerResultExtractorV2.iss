@@ -54,7 +54,7 @@ Source: "{#Bundle}\_internal\*"; DestDir: "{app}\_internal"; Flags: ignoreversio
 ; Publish the index and then the pointer only after the rule files.
 Source: "{#Bundle}\rules\*"; Excludes: "index.json"; DestDir: "{code:DataRoot}\rules"; Flags: onlyifdoesntexist uninsneveruninstall; Check: SeedRules
 Source: "{#Bundle}\rules\index.json"; DestDir: "{code:DataRoot}\rules"; Flags: onlyifdoesntexist uninsneveruninstall; Check: FreshCatalog
-Source: "{tmp}\are-data.path"; DestDir: "{app}"; Flags: external ignoreversion
+Source: "{tmp}\are-data.path"; DestDir: "{app}"; Flags: external ignoreversion; AfterInstall: RetireClientAssets
 
 #ifndef SandboxCheck
 [Icons]
@@ -65,7 +65,14 @@ Name: "{autodesktop}\Analyzer Result Extractor"; Filename: "{app}\{#ProgramExe}"
 [Code]
 const
   EdgeKey = 'Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
+type
+  TPreviousAsset = record
+    Path, Backup, Hash: String;
+    Moved: Boolean;
+  end;
 var
+  OldAssets: array of TPreviousAsset;
+  Completed: Boolean;
   DataPage: TInputDirWizardPage;
   Fresh, Repair: Boolean;
   StandardRules: TArrayOfString;
@@ -252,6 +259,135 @@ begin
   end;
 end;
 
+// An upgrade may change both Vite filenames. Only retire verified program
+// assets, never a directory, a wildcard match or an unrecognised local file.
+function VerifiedPreviousAsset(const Name, Hash: String; const Lines: TArrayOfString): Boolean;
+var
+  I: Integer;
+  Entry: String;
+begin
+  // 2.6.0 replaced the 2.5.3 manifest but left these two assets on disk.
+  Result := ((Name = 'index-0Kp9VhJ4.css') and
+             (Hash = 'a452e1e31c2ab20058436e72a0b8b5a1f71dede66729d935bb44c5d9ac7d0345')) or
+            ((Name = 'index-B-MSLvZ0.js') and
+             (Hash = '23b3b483a31df2204b1cc236121c510d14d0d56cd25cf60bc8683ad79127a072'));
+  if Result then exit;
+  Entry := '"client/assets/' + Name + '": "' + Hash + '"';
+  for I := 0 to GetArrayLength(Lines) - 1 do
+    if (Trim(Lines[I]) = Entry) or (Trim(Lines[I]) = Entry + ',') then begin
+      Result := True;
+      exit;
+    end;
+end;
+
+function UnsafeLink(const Path: String): Boolean;
+var
+  Item: TFindRec;
+begin
+  Result := False;
+  if FindFirst(Path, Item) then try
+    Result := (Item.Attributes and $400) <> 0;
+  finally
+    FindClose(Item);
+  end;
+end;
+
+function InspectClient(const Dir, Incoming: String; Assets: Boolean;
+  const Lines: TArrayOfString): String;
+var
+  Item: TFindRec;
+  Path, Hash, Target: String;
+  N: Integer;
+begin
+  Result := '';
+  if not DirExists(Dir) then exit;
+  if FindFirst(Dir + '\*', Item) then try
+    repeat
+      if (Item.Name <> '.') and (Item.Name <> '..') then begin
+        Path := Dir + '\' + Item.Name;
+        Target := Incoming + '\' + Item.Name;
+        Result := 'Unbekannte oder veränderte WebView-Datei. Bitte vor dem Update prüfen: ' + Path;
+        if (Item.Attributes and $400) <> 0 then exit;
+        if (Item.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0 then begin
+          if Assets or (Item.Name <> 'assets') then exit;
+          Result := InspectClient(Path, Target, True, Lines);
+          if Result <> '' then exit;
+        end else if not FileExists(Target) then begin
+          if not Assets or (Copy(Item.Name, 1, 6) <> 'index-') or
+             ((ExtractFileExt(Item.Name) <> '.js') and (ExtractFileExt(Item.Name) <> '.css')) then exit;
+          Hash := Lowercase(GetSHA256OfFile(Path));
+          if not VerifiedPreviousAsset(Item.Name, Hash, Lines) then exit;
+          N := GetArrayLength(OldAssets);
+          SetArrayLength(OldAssets, N + 1);
+          OldAssets[N].Path := Path;
+          OldAssets[N].Hash := Hash;
+          OldAssets[N].Backup := ExpandConstant('{app}\are-upgrade-') + Item.Name;
+          if FileExists(OldAssets[N].Backup) or DirExists(OldAssets[N].Backup) then exit;
+        end;
+        Result := '';
+      end;
+    until not FindNext(Item);
+  finally
+    FindClose(Item);
+  end;
+end;
+
+function PlanClient(const AppDir: String): String;
+var
+  Dir, Manifest: String;
+  Lines: TArrayOfString;
+begin
+  SetArrayLength(OldAssets, 0);
+  Dir := AppDir + '\_internal\AREWebView\client';
+  Manifest := AppDir + '\build-info.json';
+  Result := 'Umgeleiteter WebView-Ordner oder Katalog. Bitte Installation prüfen.';
+  if UnsafeLink(AppDir) or UnsafeLink(AppDir + '\_internal') or
+     UnsafeLink(AppDir + '\_internal\AREWebView') or UnsafeLink(Dir) or UnsafeLink(Manifest) then exit;
+  if FileExists(Manifest) and not LoadStringsFromFile(Manifest, Lines) then begin
+    Result := 'Der bisherige Programmstand kann nicht gelesen werden.';
+    exit;
+  end;
+  Result := InspectClient(Dir, ExpandConstant('{tmp}\') + '{app}\_internal\AREWebView\client', False, Lines);
+end;
+
+// Last [Files] action: retain the previous assets until setup succeeds.
+procedure RetireClientAssets;
+var
+  I: Integer;
+begin
+  for I := 0 to GetArrayLength(OldAssets) - 1 do begin
+    if UnsafeLink(OldAssets[I].Path) or
+       (Lowercase(GetSHA256OfFile(OldAssets[I].Path)) <> OldAssets[I].Hash) or
+       not RenameFile(OldAssets[I].Path, OldAssets[I].Backup) then
+      RaiseException('Alte WebView-Datei konnte nicht gesichert werden: ' + OldAssets[I].Path);
+    OldAssets[I].Moved := True;
+  end;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  I: Integer;
+begin
+  if CurStep <> ssDone then exit;
+  Completed := True;
+  for I := 0 to GetArrayLength(OldAssets) - 1 do
+    if OldAssets[I].Moved and FileExists(OldAssets[I].Backup) and
+       not UnsafeLink(OldAssets[I].Backup) and
+       (Lowercase(GetSHA256OfFile(OldAssets[I].Backup)) = OldAssets[I].Hash) then
+      if not DeleteFile(OldAssets[I].Backup) then
+        Log('Gesicherte Vorgängerversion blieb erhalten: ' + OldAssets[I].Backup);
+end;
+
+procedure DeinitializeSetup;
+var
+  I: Integer;
+begin
+  if Completed then exit;
+  for I := 0 to GetArrayLength(OldAssets) - 1 do
+    if OldAssets[I].Moved and not RenameFile(OldAssets[I].Backup, OldAssets[I].Path) then
+      Log('Bitte WebView-Sicherung wiederherstellen: ' + OldAssets[I].Backup);
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   DataDir, AppDir: String;
@@ -275,6 +411,8 @@ begin
   Result := EnsureEdge;
   if Result <> '' then exit;
   Result := ProbeHost;
+  if Result <> '' then exit;
+  Result := PlanClient(AppDir);
   if Result <> '' then exit;
   SetArrayLength(Lines, 1);
   Lines[0] := DataDir;

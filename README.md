@@ -1,6 +1,6 @@
 # PDF Ergebnis-Extractor (Projekt)
 
-- Projektversion: **2.6.0** · [Windows-Setup und portable Alternative](docs/WEBVIEW_PILOT.md)
+- Projektversion: **2.6.1** · [Windows-Setup und portable Alternative](docs/WEBVIEW_PILOT.md)
 
 Update von 2.4.1: Alle Instanzen schließen und den bisherigen Programm- und Datenbestand sichern.
 Das ZIP separat entpacken. Im Programmordner nur `AnalyzerResultExtractorV2.exe`, den gesamten

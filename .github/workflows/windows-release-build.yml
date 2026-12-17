@@ -78,6 +78,17 @@ jobs:
           if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch '^CN=Microsoft Corporation,') { throw 'Wrong WebView2 signature' }
           "ARE_ISCC=$tools\ISCC.exe" >> $env:GITHUB_ENV
           "ARE_WEBVIEW_BOOTSTRAPPER=$edge" >> $env:GITHUB_ENV
+      - name: Stage published predecessors for Windows upgrade tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $previous = Join-Path $env:RUNNER_TEMP 'are-upgrade-setups'
+          New-Item -ItemType Directory -Path $previous | Out-Null
+          foreach ($version in @('2.5.3', '2.6.0')) {
+            $file = "AnalyzerResultExtractorV2-v$version-Setup-x64.exe"
+            Invoke-WebRequest -Uri "https://github.com/layzieshin/AnalyzerExtractorV2/releases/download/v$version/$file" -OutFile (Join-Path $previous $file) -MaximumRetryCount 3 -RetryIntervalSec 3
+          }
+          "ARE_UPGRADE_SETUPS=$previous" >> $env:GITHUB_ENV
       - name: Run project tests and build the standalone program
         shell: pwsh
         env:
@@ -105,14 +116,14 @@ jobs:
           dist = root / 'packaging/dist_output'
           delivery = pathlib.Path(os.environ['RUNNER_TEMP'], 'release-delivery')
           delivery.mkdir()
-          name = 'AnalyzerResultExtractorV2-v2.6.0-windows-x64.zip'
+          name = 'AnalyzerResultExtractorV2-v2.6.1-windows-x64.zip'
           package = delivery / name
           shutil.copyfile(dist / 'AnalyzerResultExtractorV2.zip', package)
           with zipfile.ZipFile(package) as z:
               assert z.testzip() is None
               prefix = 'AnalyzerResultExtractorV2/'
               info = json.loads(z.read(prefix+'build-info.json'))
-              assert info['version'] == '2.6.0' and info['base_commit'] == os.environ['GITHUB_SHA'] and info['dirty_snapshot'] is False, info['source_identity']
+              assert info['version'] == '2.6.1' and info['base_commit'] == os.environ['GITHUB_SHA'] and info['dirty_snapshot'] is False, info['source_identity']
               assert z.getinfo(prefix+'AnalyzerResultExtractorV2.exe').file_size > 0
               host = prefix + '_internal/AREWebView/'
               bundled = {n[len(host):]: hashlib.sha256(z.read(n)).hexdigest()
@@ -142,7 +153,7 @@ jobs:
                   if rel in approved:
                       assert hashlib.sha256(raw).hexdigest() == approved[rel], rel
               assert not any(n.startswith(prefix + folder + '/') for folder in ('storage', 'output', 'input', 'jobs') for n in z.namelist() if not n.endswith('/'))
-          setup = dist / 'AnalyzerResultExtractorV2-v2.6.0-Setup-x64.exe'
+          setup = dist / 'AnalyzerResultExtractorV2-v2.6.1-Setup-x64.exe'
           assert setup.stat().st_size < 100_000_000 and setup.read_bytes()[:2] == b'MZ'
           installer = delivery / setup.name
           shutil.copyfile(setup, installer)
