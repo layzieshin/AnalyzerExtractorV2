@@ -579,7 +579,7 @@ class StatisticsView(ttk.Frame):
                 canvas.create_line(left, y, right, y, fill=color, dash=dash, width=1 if dash else 2)
                 canvas.create_line(right, y, right+9, row, fill=color)
             number = line["value"] if edge else format(Decimal(line["value"]), ".6g")
-            label = edge + "/".join(line["labels"]) + "  " + number.replace(".", ",")
+            label = edge + "/".join(line["labels"]) + "  " + number.translate(str.maketrans(".", ","))
             canvas.create_text(right+12, row, text=label, anchor="w", fill=color, font=("Segoe UI", 8), tags=("qc-limit",))
         points = {point["point_key"]: point for point in chart["points"]}
         for segment in chart["segments"]:
