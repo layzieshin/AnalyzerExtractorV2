@@ -1,13 +1,16 @@
 # PDF Ergebnis-Extractor (Projekt)
 
-- Projektversion: **2.7.0** · [Windows-Setup und portable Alternative](docs/WEBVIEW_PILOT.md)
+- Projektversion: **2.7.1** · [Windows-Setup und portable Alternative](docs/WEBVIEW_PILOT.md)
 
 **Statistik**: Offene Chargen prüfen, ohne Folgecharge abschließen und gespeicherte PDFs
 im Archiv aufrufen. Unter **Statistik → Prüfprofile** ein Profil pro Test und Gerät anlegen.
 **RuleSuite → Verarbeitung** steuert die Teilnahme neuer Importe. Die Standardregeln
 umfassen 21 Tests mit 30 Herstellerkennungen.
 
-Für das Update von 2.6.3 das Setup ausführen und denselben Datenordner wählen.
+Herstellergrenzen und bestätigte SD-Grenzen sind im Diagramm separat schaltbar.
+Die Auswahl gilt auch für Druckkopien, nicht für das archivierte Original.
+
+Für das Update von 2.7.0 oder 2.6.3 das Setup ausführen und denselben Datenordner wählen.
 Fehlgeschlagene Berichte nach dem Update unter **Diagnose → Erneut versuchen** einzeln neu verarbeiten.
 
 Update von 2.4.1: Alle Instanzen schließen und den bisherigen Programm- und Datenbestand sichern.

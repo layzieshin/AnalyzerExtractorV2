@@ -16,7 +16,7 @@ from typing import Any
 
 from src.rulesuite.api import LEGACY_HEADER_ALIASES
 
-from .analysis import MAX_MODEL_BYTES, RENDERER_ID
+from .analysis import MAX_MODEL_BYTES, RENDERER_ID, display_series
 from .model import QCAnalysis, QCPdfReport, QCReportError
 from .store import get_report_evidence
 
@@ -201,25 +201,39 @@ class _PDFWriter:
                 self.y += 12
             self.y += 5
 
-    def chart(self, chart, *, show_time=True):
+    def chart(self, chart, *, mode, show_time=True):
         if self.y + 240 > 790:
             self.new_page()
-        left, top, width, height = 78.0, self.y + 10, 450.0, 170.0
+        left, top, width, height = 78.0, self.y + 10, 365.0, 170.0
         xlo, xhi = map(float, chart["x_range"])
-        ylo, yhi = map(float, chart["y_range"])
+        scale = chart["scales"][mode]
+        ylo, yhi = map(float, scale["range"])
         if not all(math.isfinite(value) for value in (xlo, xhi, ylo, yhi)) or not (xhi > xlo and yhi > ylo):
             raise QCReportError("Die Diagrammskala ist nicht darstellbar.")
         def xy(x, y):
             return (left + (float(x) - xlo) / (xhi - xlo) * width, top + height - (float(y) - ylo) / (yhi - ylo) * height)
+        limits = chart["limits"]
+        if mode[0] == "1" and limits["state"] == "uniform" and limits["min"] != limits["max"]:
+            self.page.draw_rect((left, xy(xlo, limits["max"])[1], left + width, xy(xlo, limits["min"])[1]),
+                                color=None, fill=(0.93, 0.98, 0.95))
         self.page.draw_rect((left, top, left + width, top + height), color=(0.25, 0.30, 0.36), width=0.6)
-        for band in chart["bands"]:
-            y = xy(xlo, band["value"])[1]
-            self.page.draw_line((left, y), (left + width, y), color=(0.70, 0.76, 0.84), width=0.5)
-            self.page.insert_text((left + width + 3, y + 3), f"{band['sd_multiple']:+d} SD", fontname="qcfont", fontsize=7)
-        if chart.get("target") is not None:
-            y = xy(xlo, chart["target"])[1]
-            self.page.draw_line((left, y), (left + width, y), color=(0.18, 0.52, 0.36), width=0.7)
-            self.draw_text(left + 4, y - 3, "SOLL", size=7, color=(0.18, 0.52, 0.36))
+        styles = {"target": ((0.04, 0.43, 0.23), None), "limit": ((0.75, 0.13, 0.18), "[6 3] 0"),
+                  "sd0": ((0.20, 0.30, 0.46), "[6 2 1 2] 0"), "sd1": ((0.35, 0.40, 0.45), "[3 3] 0"),
+                  "sd2": ((0.74, 0.34, 0.01), "[4 2] 0"), "sd3": ((0.69, 0.10, 0.19), "[1 2] 0")}
+        lines = scale["lines"]
+        previous = top - 12
+        for i, line in enumerate(lines):
+            y = xy(xlo, line["value"])[1]
+            color, dash = styles[line["kind"]]
+            right = left + width
+            label_y = min(top + height - 11 * (len(lines) - i - 1), max(y, previous + 11))
+            previous = label_y
+            self.page.draw_line((left, y), (right, y), color=color, dashes=dash, width=0.9 if not dash else 0.65)
+            self.page.draw_line((right, y), (right + 10, label_y), color=color, width=0.5)
+            label = " / ".join(line["labels"]) + "  " + line["value"].replace(".", ",")
+            if sum(self.glyph(c, 8)[1] for c in label) > 102:
+                label = "/".join(line["labels"]) + " " + format(Decimal(line["value"]), ".6g").replace(".", ",")
+            self.draw_text(right + 13, label_y + 3, label, size=7.5, color=color)
         points = {point["point_key"]: point for point in chart["points"]}
         for segment in chart["segments"]:
             selected = [points[key] for key in segment if key in points]
@@ -227,6 +241,10 @@ class _PDFWriter:
                 self.page.draw_line(xy(before["x"], before["y"]), xy(after["x"], after["y"]), color=(0.18, 0.36, 0.64), width=0.7)
         for point in points.values():
             color = (0.72, 0.18, 0.18) if point["run_status"] == "reject" else ((0.80, 0.48, 0.10) if point["run_status"] == "warning" else (0.18, 0.36, 0.64))
+            if mode[0] == "1" and point["outside"]:
+                x, y = xy(point["x"], point["y"])
+                self.page.draw_polyline([(x, y-5), (x+5, y), (x, y+5), (x-5, y)], closePath=True,
+                                        color=styles["limit"][0], width=1.1)
             self.page.draw_circle(xy(point["x"], point["y"]), 2.5, color=color, fill=color)
         self.page.insert_text((36, top + 10), f"{yhi:.4g}", fontsize=7, fontname="qcfont")
         self.page.insert_text((36, top + height), f"{ylo:.4g}", fontsize=7, fontname="qcfont")
@@ -287,7 +305,7 @@ def _point_display(source, point):
     return date, clock, operator, validator, validated_at
 
 
-def _render_model(fitz, analysis: QCAnalysis, *, include_explanations: bool = False) -> bytes:
+def _render_model(fitz, analysis: QCAnalysis, *, include_explanations: bool = False, mode="11", print_copy=False) -> bytes:
     model = analysis.to_dict()
     source, profile = model["source_manifest"], model["source_manifest"]["profile_snapshot"]
     show_time = bool(source.get("order_is_explicit") or any(token in profile.get("measurement_date_format", "") for token in ("%H", "%M", "%S")))
@@ -299,10 +317,14 @@ def _render_model(fitz, analysis: QCAnalysis, *, include_explanations: bool = Fa
         legends = []
         device = next((item for item in source["inventory_snapshot"]["devices"] if item["device_id"] == source["device_id"]), {})
         assay_name = str(model.get("presentation", {}).get("assay_name") or "Assayname fehlt")
-        for index, series in enumerate(model["computed_series"]):
+        for index, series in enumerate(display_series(model["computed_series"])):
             qmma, sd = series["qmma"], series["sd"]
             heading = f"Kontrolle: {series['control_name']} · {series['unit']}"
             writer.section = f"{heading}\nAssay: {assay_name} · Kit-Charge: {source['kit_lot']}"
+            if print_copy:
+                flags = " · ".join(f"{name}: {'an' if v == '1' else 'aus'}"
+                                   for name, v in zip(("Herstellergrenzen", "SD-Grenzen"), mode))
+                writer.section = f"Druckkopie · {flags}\n{writer.section}"
             if index:
                 writer.new_page()
             else:
@@ -321,6 +343,10 @@ def _render_model(fitz, analysis: QCAnalysis, *, include_explanations: bool = Fa
             legend = (f"Diagrammlegende: Grüne Linie = SOLL {qmma.get('target', 'nicht verfügbar')}; SD-Linien = Referenzmitte {shown_center} mit ±1, ±2 und ±3 SD. Die eingefrorene Referenzmitte kann vom SOLL abweichen." if sd.get("available") else
                 "Diagrammlegende: Grüne Linie = SOLL; ohne verwendbare SD-Referenz sind SD-Bänder und Westgard-Auswertung nicht verfügbar.")
             chart_note = f"{series['chart']['x_label'] if show_time else 'Extrahiertes Messdatum'} · {series['chart']['y_label']}"
+            if mode[1] == "0":
+                legend = "Diagrammlegende: Grüne Linie = SOLL; SD-Grenzen ausgeblendet."
+            if mode[0] == "1":
+                legend += " Rote Striche = einheitliche Herstellergrenzen; Raute = außerhalb des individuellen Bereichs."
             legends.append((heading, legend))
             height = sum(len(writer.wrap(value, 490, 9)) * 13.5 + 4 for value in (summary, limit_text, sd_text))
             height += max(240, 210 + len(writer.wrap(chart_note, 490, 8)) * 12 + 4)
@@ -328,7 +354,26 @@ def _render_model(fitz, analysis: QCAnalysis, *, include_explanations: bool = Fa
             writer.paragraph(summary)
             writer.paragraph(limit_text)
             writer.paragraph(sd_text)
-            writer.chart(series["chart"], show_time=show_time)
+            writer.chart(series["chart"], mode=mode, show_time=show_time)
+            chart = series["chart"]
+            if mode[1] == "1" and not sd.get("available"):
+                writer.paragraph("SD-Referenz fehlt oder ist nicht verwendbar.", size=8)
+            state = chart["limits"]["state"]
+            if state == "conflict":
+                writer.heading("Konflikt: unterschiedliche Herstellergrenzen")
+            elif mode[0] == "1" and state == "unavailable":
+                writer.paragraph("Herstellergrenzen fehlen oder sind ungültig.", size=8)
+            if state == "conflict" or mode[0] == "1":
+                rows = []
+                for p in chart["points"]:
+                    if state == "conflict" or p["outside"] is not False:
+                        date = p["measured_at"].replace("T", " ") if show_time else p["measured_at"][:10]
+                        status = {True: "Außerhalb", False: "Innerhalb", None: "Nicht prüfbar"}[p["outside"]]
+                        rows.append((date, p["raw"].get("IST"), p["raw"].get("MIN"), p["raw"].get("MAX"), status))
+                if rows:
+                    if state != "conflict":
+                        writer.heading("Herstellergrenzen · Auffälligkeiten")
+                    writer.table((date_heading, "Wert", "MIN", "MAX", "Bereich"), rows, (152, 90, 90, 90, 101))
             points = [point for point in model["points"] if point["control_id"] == series["control_id"]]
             keys = {point["point_key"] for point in points}
             selected_rules = set(profile["enabled_rules"])
@@ -389,7 +434,7 @@ def _render_model(fitz, analysis: QCAnalysis, *, include_explanations: bool = Fa
         return document.tobytes(garbage=1, deflate=True)
 
 
-def _render_worker(folder_name: str, model_hash: str, include_explanations: bool = False) -> None:
+def _render_worker(folder_name: str, model_hash: str, include_explanations: bool = False, mode="11", print_copy=False) -> None:
     folder = Path(folder_name)
     try:
         if type(include_explanations) is not bool:
@@ -400,7 +445,7 @@ def _render_worker(folder_name: str, model_hash: str, include_explanations: bool
         analysis = QCAnalysis(model_path.read_text(encoding="utf-8"), model_hash)
         import fitz  # MuPDF only on the main thread of this fresh spawn process.
 
-        raw = _render_model(fitz, analysis, include_explanations=include_explanations)
+        raw = _render_model(fitz, analysis, include_explanations=include_explanations, mode=mode, print_copy=print_copy)
         if not raw or len(raw) > MAX_PDF_BYTES:
             raise QCReportError("Die erzeugte PDF überschreitet 64 MB.")
         with fitz.open(stream=raw, filetype="pdf") as check:
@@ -411,7 +456,7 @@ def _render_worker(folder_name: str, model_hash: str, include_explanations: bool
             count = check.page_count
         (folder / "report.pdf").write_bytes(raw)
         result = {"pdf_sha256": hashlib.sha256(raw).hexdigest(), "model_sha256": model_hash,
-                  "renderer_id": RENDERER_ID, "page_count": count, "include_explanations": include_explanations}
+                  "renderer_id": RENDERER_ID, "page_count": count, "mode": mode, "print_copy": print_copy, "include_explanations": include_explanations}
     except Exception as exc:
         result = {"error": str(exc) if isinstance(exc, QCReportError) else "Die PDF-Auswertung konnte nicht erzeugt oder verifiziert werden."}
     (folder / "result.json").write_text(json.dumps(result), encoding="utf-8")
@@ -426,7 +471,9 @@ def _stop_process(process) -> None:
         process.join(timeout=0.5)
 
 
-def render_analysis_pdf(analysis: QCAnalysis, *, include_explanations: bool = False) -> QCPdfReport:
+def render_analysis_pdf(analysis: QCAnalysis, *, include_explanations: bool = False,
+                        print_copy: bool = False, show_manufacturer: bool = True, show_sd: bool = True) -> QCPdfReport:
+    mode = _chart_mode(print_copy, show_manufacturer, show_sd)
     if type(include_explanations) is not bool:
         raise QCReportError("Die Auswahl der Erläuterungen ist ungültig.")
     if not isinstance(analysis, QCAnalysis) or len(analysis.model_json.encode("utf-8")) > MAX_MODEL_BYTES:
@@ -442,7 +489,7 @@ def render_analysis_pdf(analysis: QCAnalysis, *, include_explanations: bool = Fa
             folder = Path(temporary)
             (folder / "model.json").write_text(analysis.model_json, encoding="utf-8")
             try:
-                process = multiprocessing.get_context("spawn").Process(target=_render_worker, args=(temporary, analysis.model_sha256, include_explanations), daemon=True)
+                process = multiprocessing.get_context("spawn").Process(target=_render_worker, args=(temporary, analysis.model_sha256, include_explanations, mode, print_copy), daemon=True)
                 process.start()
                 started = True
                 process.join(timeout=max(0.0, deadline - time.monotonic()))
@@ -462,7 +509,8 @@ def render_analysis_pdf(analysis: QCAnalysis, *, include_explanations: bool = Fa
                 raw = pdf_path.read_bytes()
                 if (hashlib.sha256(raw).hexdigest() != metadata["pdf_sha256"] or metadata["model_sha256"] != analysis.model_sha256
                         or metadata["renderer_id"] != RENDERER_ID or type(metadata["page_count"]) is not int
-                         or type(metadata.get("include_explanations")) is not bool or metadata["include_explanations"] != include_explanations
+                        or metadata.get("mode") != mode or metadata.get("print_copy") is not print_copy
+                        or type(metadata.get("include_explanations")) is not bool or metadata["include_explanations"] != include_explanations
                         or not 0 < metadata["page_count"] <= MAX_PAGES or not raw.startswith(b"%PDF-") or b"%%EOF" not in raw[-1024:]):
                     raise QCReportError("Die erzeugte PDF-Prüfsumme oder Metadaten stimmen nicht.")
                 return QCPdfReport(raw, metadata["pdf_sha256"], analysis.model_sha256, RENDERER_ID, metadata["page_count"])
@@ -480,15 +528,25 @@ def render_analysis_pdf(analysis: QCAnalysis, *, include_explanations: bool = Fa
         _RENDER_SLOT.release()
 
 
-def export_report_evidence(store_spec, *, lot_version_id: int, destination: str | Path, include_explanations: bool = False) -> dict[str, Any]:
+def _chart_mode(print_copy, show_manufacturer, show_sd):
+    if any(type(flag) is not bool for flag in (print_copy, show_manufacturer, show_sd)):
+        raise QCReportError("Ungültige Auswahl der Diagrammgrenzen.")
+    return f"{int(show_manufacturer)}{int(show_sd)}" if print_copy else "11"
+
+
+def export_report_evidence(store_spec, *, lot_version_id: int, destination: str | Path,
+                           include_explanations: bool = False, print_copy: bool = False,
+                           show_manufacturer: bool = True, show_sd: bool = True) -> dict[str, Any]:
+    _chart_mode(print_copy, show_manufacturer, show_sd)
     if type(include_explanations) is not bool:
         raise QCReportError("Die Auswahl der Erläuterungen ist ungültig.")
     evidence = get_report_evidence(store_spec, lot_version_id=lot_version_id)
     if evidence is None:
         raise QCReportError("Der gespeicherte PDF-Nachweis wurde nicht gefunden.")
     raw, checksum = evidence["pdf_bytes"], evidence["pdf_sha256"]
-    if include_explanations:
-        report = render_analysis_pdf(QCAnalysis.freeze(evidence["model"]), include_explanations=True)
+    if print_copy or include_explanations:
+        report = render_analysis_pdf(QCAnalysis.freeze(evidence["model"]), include_explanations=include_explanations,
+                                     print_copy=True, show_manufacturer=show_manufacturer, show_sd=show_sd)
         raw, checksum = report.pdf_bytes, report.pdf_sha256
     path = Path(destination)
     created_identity = None

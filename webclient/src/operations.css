@@ -27,6 +27,13 @@
 .desk .attention{color:#924e00}
 .desk .chosen,.desk .stats .tabs .active{background:#dff2ef;color:#075d5c}
 .chart svg{width:100%;height:auto;max-height:42vh;touch-action:none;cursor:grab;font:14px system-ui;fill:#415b70}
+.qcLayers,.qcKey{display:flex;align-items:center;gap:6px 20px;flex-wrap:wrap;font-size:.92em;color:#364f63;margin:8px 0}
+.desk .qcLayers label{display:flex;flex-direction:row;align-items:center;gap:7px;cursor:pointer}
+.desk .qcLayers input{width:16px;height:16px;accent-color:#066967;margin:0}
+.qcKey{justify-content:space-between}
+.qcWarn{color:#cd850d}
+.qcReject{color:#bf423c}
+.qcLine text{font:600 16px system-ui}
 .chart circle{cursor:pointer}
 .chart details{font-size:.92em;line-height:1.75}
 .qcMetrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:16px 0;color:#50657a}

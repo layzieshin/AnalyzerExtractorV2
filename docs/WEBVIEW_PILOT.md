@@ -1,4 +1,4 @@
-# WebView2 · Windows-Paket 2.7.0
+# WebView2 · Windows-Paket 2.7.1
 
 Das Windows-Release umfasst alle acht Bereiche einschließlich Statistik, Diagnose und Monatsarchiv.
 Der Quellstart und der klassische Build bleiben standardmäßig bei Tk. Ein mit
@@ -18,7 +18,7 @@ Kein lokaler HTTP-Server. Keine neue Anmeldung außerhalb des gewählten Testbes
 3. Danach über das Startmenü öffnen. Für ein Update das neue Setup ausführen,
    denselben Datenordner beibehalten. Die Deinstallation löscht diesen Bestand nicht.
 
-**Update auf 2.7.0:** Alle Analyzer-Instanzen schließen, auch an anderen
+**Update auf 2.7.1:** Alle Analyzer-Instanzen schließen, auch an anderen
 Arbeitsplätzen mit gemeinsamem Regelordner. Setup starten und den bisherigen
 Datenordner beibehalten. Kein ZIP über die Installation entpacken.
 Vor der Installation wird der gesamte vorhandene Inhalt von `rules` inklusive
@@ -38,7 +38,7 @@ prüfen. Die Regelsicherung ersetzt kein Backup der Ergebnisdatenbank.
 
 **Ältere Updates:** Ist nach dem Wechsel von 2.5.3 auf 2.6.0 die Meldung
 „WebView-Client unvollständig“ erschienen, die Anwendung schließen und das
-Setup von 2.7.0 über die bestehende Installation ausführen. Dasselbe Datenverzeichnis
+Setup von 2.7.1 über die bestehende Installation ausführen. Dasselbe Datenverzeichnis
 auswählen. Die vorherige Deinstallation ist nicht erforderlich. Veraltete
 WebView-Dateien werden nur bei bestätigter Herkunft und passender Prüfsumme
 entfernt. Unbekannte Dateien im Clientordner blockieren das Update; keine
@@ -217,7 +217,19 @@ Vollständig übersprungene PDFs bei der Monatsablage gesondert bestätigen.
    Offene Messungen zuerst klären, dann ohne Folgecharge abschließen. Unter „Archiv“
    sind Nachträge gesondert sichtbar. Erst nach bewusstem Wiederöffnen erneut abschließen. Berichtsstände
    und Original-PDF bleiben auch nach begründeter Wiederöffnung erhalten.
-   Erläuterungen sind eine optionale Ausgabe, niemals eine Änderung des Originals.
+4. „Herstellergrenzen anzeigen“ und „SD-Grenzen anzeigen“ sind zu Sitzungsbeginn aktiv.
+   Grün: SOLL. Rot gestrichelt: MIN und MAX der Kontrolle; eine rote Raute markiert
+   Überschreitungen in beide Richtungen. Bei unterschiedlichen Grenzen zeigt die
+   Auswertung eine Konfliktliste statt eines gemeinsamen Bandes. Der Abschluss
+   erhält dadurch keine zusätzliche Sperre. Punktfarben zeigen weiterhin Westgard.
+5. ±1, ±2 und ±3 SD beziehen sich ausschließlich auf die gültige, hinterlegte
+   Referenz, nicht auf die angezeigte Streuung der Messreihe. Über „SD-Referenz
+   einrichten“ eine manuelle SD angeben oder die aktuelle Messreihe bestätigen.
+   „Mitte“ bezeichnet die Referenzmitte, die vom SOLL abweichen kann.
+6. Neue Abschlüsse enthalten immer alle verfügbaren Grenzen. „Original-PDF exportieren“
+   liefert die unveränderte Datei, auch für frühere Abschlüsse. „Druckkopie speichern“
+   verwendet nur die gespeicherten Messdaten mit der aktuellen Linienauswahl für
+   alle Kontrollen und auf Wunsch mit Erläuterungen.
 
 ## Diagnose und Monatsarchiv
 

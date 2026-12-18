@@ -613,6 +613,11 @@ class QCAnalysisView:
         return json.loads(self.model_json)
 
     @property
+    def display_series(self):
+        from src.qualitycontrol.api import display_series
+        return display_series(self.model.get("computed_series", []))
+
+    @property
     def descriptive(self):
         from src.qualitycontrol.api import descriptive_statistics
         return descriptive_statistics(self.model.get("computed_series", []))

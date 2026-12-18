@@ -7,7 +7,7 @@ from decimal import Decimal
 
 import pytest
 
-from src.qualitycontrol.api import QCAnalysis, QCConfigurationError, analyze_lot
+from src.qualitycontrol.api import QCAnalysis, QCConfigurationError, analyze_lot, display_series
 from src.qualitycontrol.model import content_hash
 
 RULES = ["1_2s", "1_3s", "2_2s", "R_4s", "4_1s", "10x"]
@@ -81,6 +81,39 @@ def test_qmma_independent_of_sd_reference(values, target, qmma, relative, n):
     assert series["qmma"]["n"] == n
     assert series["sd"]["available"] is False and series["bands"] == []
     assert series["qmma"]["available"] == bool(values)
+
+
+def test_chart_limits_exact_endpoints_references_and_frozen_source():
+    result = model(["-100", "100", "100.00000000000000000000001", "-101"])
+    series = result["computed_series"]
+    series[0]["chart"]["points"][0]["parsed"]["MIN"] = "-100.00"
+    before = copy.deepcopy(result)
+    chart = display_series(series)[0]["chart"]
+    assert result == before
+    assert chart["limits"] == {"state": "uniform", "min": "-100", "max": "100"}
+    assert [p["outside"] for p in chart["points"]] == [False, False, True, True]
+    assert [len(scale["lines"]) for scale in chart["scales"].values()] == [1, 7, 3, 9]
+    assert chart["scales"]["11"]["lines"][4]["labels"] == ["SOLL", "Mitte"]
+
+
+@pytest.mark.parametrize("minimum,state", [("0", "conflict"), ("101", "unavailable"),
+                                          (None, "unavailable"), ("NaN", "unavailable")])
+def test_chart_never_invents_common_limits_or_sd(minimum, state):
+    series = model(["1", "2"], sd=False)["computed_series"]
+    series[0]["chart"]["points"][0]["parsed"]["MIN"] = minimum
+    chart = display_series(series)[0]["chart"]
+    assert chart["limits"] == {"state": state}
+    assert chart["scales"]["11"] == chart["scales"]["00"]
+    assert len(chart["scales"]["11"]["lines"]) == 1
+
+
+def test_chart_range_and_separate_confirmed_center():
+    series = model(["1", "2"])["computed_series"]
+    series[0]["chart"]["bands"] = [{"sd_multiple": 0, "value": "5"}]
+    scales = display_series(series)[0]["chart"]["scales"]
+    assert [s["range"] for s in scales.values()] == [
+        ["-0.2", "2.2"], ["-0.5", "5.5"], ["-120", "120"], ["-120", "120"]]
+    assert scales["01"]["lines"][0]["labels"] == ["Mitte"]
 
 
 def test_qmma_and_sample_sd_use_different_denominators():
