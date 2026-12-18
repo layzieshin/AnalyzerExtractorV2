@@ -64,7 +64,7 @@ class Statistics:
                     profile=next((v.profile_version_id for v in versions if v.version_id==self.evidence),profile),
                     versions=[dict(id=v.version_id, date=v.created_at_utc, profile=v.profile_version_id,
                     count=v.source_count, hash=v.pdf_sha256) for v in versions],
-                    evidence=self.evidence, note=note, series=model.get("computed_series", []),
+                    evidence=self.evidence, note=note, series=self.analysis.display_series if self.analysis else [],
                     name=model.get("presentation", {}).get("assay_name") or case.assay_name,
                     included=source.get("included", []), excluded=source.get("excluded", []),
                     refs={k:v["kind"] for k,v in detail.sd_references.items()} if not self.evidence else {},
@@ -85,7 +85,9 @@ class Statistics:
             if Path(selection[0]).suffix.lower() != ".pdf":
                 raise RequestError("Bitte einen PDF-Dateinamen wählen.")
             self.results.export_qc_report(detail.case, evidence_lot_version_id=self.evidence,
-                destination=selection[0], include_explanations=args.get("explain") is True)
+                destination=selection[0], include_explanations=args.get("explain", False),
+                print_copy=args.get("printCopy", False), show_manufacturer=args.get("manufacturer", True),
+                show_sd=args.get("sd", True))
             return Path(selection[0]).name
         if args.get("confirm") is not True or self.historical or not detail.source_manifest["included"]:
             raise RequestError("Aktion nicht bestätigt oder keine aktuelle Auswertung.")

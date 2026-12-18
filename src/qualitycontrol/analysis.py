@@ -15,7 +15,7 @@ from typing import Any
 from .model import CURRENT_ANALYSIS_ID, QCAnalysis, QCConfigurationError, canonical_json, content_hash, sd_parameter_definition
 
 ALGORITHM_ID = CURRENT_ANALYSIS_ID
-RENDERER_ID = "arev2-qc-pdf-v2"
+RENDERER_ID = "arev2-qc-pdf-v3"
 RULES = ("1_2s", "1_3s", "2_2s", "R_4s", "4_1s", "10x")
 MAX_MODEL_BYTES = 16 * 1024 * 1024
 MAX_POINTS = 50_000
@@ -385,6 +385,68 @@ def _analyze(manifest: dict[str, Any], references: dict[str, Any], sd_context: d
             "counts": {"source_population": manifest["population_count"], "source_included": manifest["included_count"],
                        "source_excluded": manifest["excluded_count"], "analysis_included": sum(item["included_count"] for item in series),
                        "analysis_excluded": sum(item["excluded_count"] for item in series)}}
+
+
+def _chart_display(series):
+    """Project only the eligible, frozen measurements. Never consult a current profile."""
+    chart = series["chart"]
+    points, pairs = [], set()
+    for point in chart["points"]:
+        parsed = point.get("parsed") or {}
+        outside = None
+        try:
+            lo, hi = _decimal(parsed.get("MIN")), _decimal(parsed.get("MAX"))
+        except QCConfigurationError:
+            pass
+        else:
+            if lo <= hi:
+                pairs.add((lo, hi))
+                outside = not lo <= _decimal(point["y"]) <= hi
+        points.append(dict(point, outside=outside))
+    if len(pairs) > 1:
+        state = "conflict"
+    elif not pairs or any(p["outside"] is None for p in points):
+        state = "unavailable"
+    else:
+        state = "uniform"
+    limits = {"state": state}
+    if state == "uniform":
+        lo, hi = next(iter(pairs))
+        limits.update(min=_text(lo), max=_text(hi))
+
+    # Off/on pairs are indexed by manufacturer, then reference SD. Put SOLL
+    # first so an identical reference centre never obscures the target.
+    base = [_decimal(p["y"]) for p in points]
+    bands = chart["bands"] if series["sd"]["available"] else []
+    scales = {}
+    for mode in ("00", "01", "10", "11"):
+        lines = {}
+        def add(value, kind, label):
+            number = _decimal(value)
+            line = lines.setdefault(number, dict(value=_text(number), kind=kind, labels=[]))
+            line["labels"].append(label)
+
+        if chart.get("target") is not None:
+            add(chart["target"], "target", "SOLL")
+        if mode[0] == "1" and state == "uniform":
+            add(limits["min"], "limit", "MIN")
+            add(limits["max"], "limit", "MAX")
+        if mode[1] == "1":
+            for band in bands:
+                multiple = band["sd_multiple"]
+                add(band["value"], f"sd{abs(multiple)}", f"{multiple:+d} SD" if multiple else "Mitte")
+        values = base + list(lines)
+        low, high = (min(values), max(values)) if values else (Decimal(0), Decimal(1))
+        with localcontext() as ctx:
+            ctx.prec = max(80, len(low.as_tuple().digits) + len(high.as_tuple().digits) + 10)
+            pad = (high - low) / 10 if high != low else max(abs(low) / 20, Decimal(1))
+            scales[mode] = {"range": [_text(low - pad), _text(high + pad)],
+                            "lines": [lines[v] for v in sorted(lines, reverse=True)]}
+    return dict(chart, points=points, limits=limits, scales=scales)
+
+
+def display_series(series):
+    return [dict(item, chart=_chart_display(item)) for item in series]
 
 
 def descriptive_statistics(series):

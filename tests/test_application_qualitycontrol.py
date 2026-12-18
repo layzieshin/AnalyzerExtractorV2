@@ -1062,6 +1062,15 @@ def test_qc_chart_uses_frozen_model_with_point_selection_zoom_pan_and_reachable_
             base = datetime(2026, 1, 1)
             return tuple((base + timedelta(seconds=round((bound - base.toordinal()) * 86400))).strftime("%d.%m.%Y %H:%M")
                          for bound in view._qc_chart_range[:2])
+        assert view._qc_manufacturer.get() and view._qc_sd.get()
+        assert any("MIN" in view._qc_canvas.itemcget(i, "text") for i in view._qc_canvas.find_withtag("qc-limit"))
+        view._qc_manufacturer.set(False)
+        view._qc_sd.set(False)
+        view._reset_qc_chart()
+        assert len(view._qc_canvas.find_withtag("qc-limit")) == 1
+        view._qc_manufacturer.set(True)
+        view._qc_sd.set(True)
+        view._reset_qc_chart()
         initial_labels = axis_labels()
         assert initial_labels == ("31.12.2025 22:48", "02.01.2026 01:12") == expected_labels()
         marker = next(iter(view._qc_chart_hits))
@@ -1164,4 +1173,13 @@ def test_export_shell_captures_archived_version_and_defers_io(tmp_path: Path, mo
     assert not exports and app._task_runner.submissions[-1][0] == "qc-export"
     app._task_runner.submissions[-1][1]()
     assert exports == [((analysis.case,), {"evidence_lot_version_id": 123, "destination": destination, "include_explanations": False})]
+    # Use a fresh runner: the first simulated job was executed without a completion callback.
+    app._task_runner = _make_app_stub(services=services)._task_runner
+    app._views["statistics"]._qc_manufacturer = SimpleNamespace(get=lambda: False)
+    app._views["statistics"]._qc_sd = SimpleNamespace(get=lambda: True)
+    app._export_qc_report(print_copy=True)
+    flag[0] = False
+    app._task_runner.submissions[-1][1]()
+    assert exports[-1][1] == dict(evidence_lot_version_id=123, destination=destination, include_explanations=True,
+                                  print_copy=True, show_manufacturer=False, show_sd=True)
     assert not Path(destination).exists()

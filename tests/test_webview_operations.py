@@ -64,6 +64,11 @@ def test_statistics_evidence_and_selected_versions(tmp_path):
     file = tmp_path / "report.pdf"
     assert call("qcExport", ticket=view["ticket"], selection=[str(file)]) == file.name
     assert hashlib.sha256(file.read_bytes()).hexdigest() == view["versions"][0]["hash"]
+    copy_file = tmp_path / "copy.pdf"
+    assert call("qcExport", ticket=view["ticket"], selection=[str(copy_file)], printCopy=True,
+                manufacturer=False, sd=True) == copy_file.name
+    assert copy_file.read_bytes() != file.read_bytes()
+    assert view["series"][0]["chart"]["limits"] == {"state":"uniform", "min":"30", "max":"50"}
     current = call("qcReopen", ticket=view["ticket"], reason="QA", confirm=True)
     profile["name"]="Different"
     new=save_profile(spec,profile,expected_version_id=v["version_id"],expected_inventory_version_id=1,

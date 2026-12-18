@@ -453,11 +453,14 @@ class ResultsController:
             raise QualityControlApplicationError(str(exc)) from exc
 
     def export_qc_report(self, case: QCLotCase, *, evidence_lot_version_id: int,
-                         destination: str | Path, include_explanations: bool = False) -> dict[str, Any]:
+                         destination: str | Path, include_explanations: bool = False, print_copy: bool = False,
+                         show_manufacturer: bool = True, show_sd: bool = True) -> dict[str, Any]:
         spec = self._qc_case_store(case)
         try:
             self._qc_evidence(case, evidence_lot_version_id, spec)
-            return export_report_evidence(spec, lot_version_id=evidence_lot_version_id, destination=destination, include_explanations=include_explanations)
+            return export_report_evidence(spec, lot_version_id=evidence_lot_version_id, destination=destination,
+                include_explanations=include_explanations, print_copy=print_copy,
+                show_manufacturer=show_manufacturer, show_sd=show_sd)
         except QualityControlError as exc:
             raise QualityControlApplicationError(str(exc)) from exc
 

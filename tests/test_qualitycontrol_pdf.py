@@ -103,10 +103,48 @@ def test_real_pdf_no_sd_qmma_and_exact_stored_export_never_clobbers(tmp_path: Pa
     exported = export_report_evidence(spec, lot_version_id=closed["version_id"], destination=destination)
     assert destination.read_bytes() == get_report_evidence(spec, lot_version_id=closed["version_id"])["pdf_bytes"] == report.pdf_bytes
     assert exported["pdf_sha256"] == report.pdf_sha256
+    copy_path = tmp_path / "copy.pdf"
+    export_report_evidence(spec, lot_version_id=closed["version_id"], destination=copy_path,
+                           print_copy=True, show_manufacturer=False, show_sd=False)
+    assert "Druckkopie" in extract_text(copy_path)
+    assert get_report_evidence(spec, lot_version_id=closed["version_id"])["pdf_bytes"] == report.pdf_bytes
     before = destination.read_bytes(), destination.stat().st_mtime_ns
     with pytest.raises(QCReportError, match="existiert bereits"):
         export_report_evidence(spec, lot_version_id=closed["version_id"], destination=destination)
     assert (destination.read_bytes(), destination.stat().st_mtime_ns) == before
+
+
+@pytest.mark.parametrize("manufacturer,sd", [(True, True), (True, False), (False, True), (False, False)])
+def test_pdf_chart_layers(tmp_path, manufacturer, sd):
+    source = manifest(["101", "110", "102", "118", "143", "122", "145"], targets="110")
+    for p in source["included"]:
+        for key in ("parsed", "raw"):
+            p[key].update(MIN="77", MAX="143")
+    source["source_token"] = content_hash({k:v for k,v in source.items() if k != "source_token"})
+    analysis = analyzed(source, manual(value="4"))
+    report = render_analysis_pdf(analysis, print_copy=True, show_manufacturer=manufacturer, show_sd=sd)
+    path = tmp_path / f"chart-{int(manufacturer)}{int(sd)}.pdf"
+    path.write_bytes(report.pdf_bytes)
+    text = " ".join(extract_text(path).split())
+    assert "Druckkopie" in text and "SOLL" in text
+    assert ("MIN 77" in text and "MAX 143" in text) is manufacturer
+    assert ("Außerhalb" in text) is manufacturer
+    for label in ("+3 SD 122", "-2 SD 102", "+1 SD 114"):
+        assert (label in text) is sd
+
+
+def test_pdf_conflict_no_band_and_no_sd(tmp_path):
+    source = manifest(["1", "2"])
+    for key in ("parsed", "raw"):
+        source["included"][0][key]["MIN"] = "-47"
+    source["source_token"] = content_hash({k:v for k,v in source.items() if k != "source_token"})
+    report = render_analysis_pdf(analyze_lot(source, {}))
+    path = tmp_path / "conflict.pdf"
+    path.write_bytes(report.pdf_bytes)
+    text = " ".join(extract_text(path).split())
+    assert "Konflikt: unterschiedliche Herstellergrenzen" in text
+    assert "SD-Referenz fehlt" in text and "Druckkopie" not in text
+    assert "-47" in text and "-100" in text and text.count("Innerhalb") >= 2
 
 
 def test_render_timeout_terminates_then_kills_and_releases_slot(monkeypatch):
@@ -236,6 +274,9 @@ def test_archived_export_is_exact_and_optional_print_uses_only_stored_model(tmp_
 def test_print_mode_is_a_strict_boolean_before_any_io(bad_mode, monkeypatch):
     import src.qualitycontrol.pdf_report as renderer
     monkeypatch.setattr(renderer, "get_report_evidence", lambda *args, **kwargs: pytest.fail("bad mode must fail before reading"))
+    for flag in ("print_copy", "show_manufacturer", "show_sd"):
+        with pytest.raises(QCReportError, match="Auswahl"):
+            export_report_evidence({}, lot_version_id=1, destination="unused.pdf", **{flag: bad_mode})
     with pytest.raises(QCReportError, match="Auswahl"):
         render_analysis_pdf(analyze_lot(manifest([]), {}), include_explanations=bad_mode)
     with pytest.raises(QCReportError, match="Auswahl"):
@@ -435,10 +476,10 @@ def test_real_pdf_axis_uses_visible_bounds_right_alignment_and_handles_date_edge
         spans = json.loads(geometry.read_text(encoding="utf-8"))
         if labels:
             left = [span for span in spans if span["text"] == labels[0] and abs(span["bbox"][0] - 78) < 0.75]
-            right = [span for span in spans if span["text"] == labels[1] and abs(span["bbox"][2] - 528) < 0.75]
+            right = [span for span in spans if span["text"] == labels[1] and abs(span["bbox"][2] - 443) < 0.75]
             assert len(left) == len(right) == 1
             assert abs(left[0]["bbox"][0] - 78) < 0.75
-            assert abs(right[0]["bbox"][2] - 528) < 0.75
+            assert abs(right[0]["bbox"][2] - 443) < 0.75
             assert abs(left[0]["bbox"][1] - right[0]["bbox"][1]) < 0.75
         else:
             assert "Datum nicht darstellbar" not in text and not any(span["text"].startswith("0001-") for span in spans)

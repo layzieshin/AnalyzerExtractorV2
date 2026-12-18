@@ -5,9 +5,10 @@ import type {Request} from './bridge'
 import {dateTime,number,reason} from './statistics'
 import ProfileList from './ProfileList.vue'
 import Icon from './Icon.vue'
+import ChartLayers from './ChartLayers.vue'
 import ControlChart from './ControlChart.vue'
 import ConfirmAction from './ConfirmAction.vue'
-const props=defineProps<{request:Request;profiles?:boolean}>()
+const props=defineProps<{request:Request;profiles?:boolean;layers:{manufacturer:boolean;sd:boolean}}>()
 defineEmits<{processing:[];review:[id:string]}>()
 const {run,busy,error,message}=useTask()
 const rows=ref<any[]>([]),row=ref<any>(),view=ref<any>(),version=ref(0),profile=ref(0),control=ref(0)
@@ -85,9 +86,18 @@ function commit(){
     if(item)await select(item)
   })
 }
-function download(){
+function setupPreview(){
   run(async()=>{
-    const file=await props.request('qcExport',{ticket:view.value.ticket,explain:explain.value})
+    const index=mini.value
+    await select(preview.value.item)
+    control.value=index
+    ask('qcSave')
+  })
+}
+function download(printCopy:boolean){
+  run(async()=>{
+    const file=await props.request('qcExport',{ticket:view.value.ticket,printCopy,
+      explain:printCopy&&explain.value,...props.layers})
     if(file)message.value='Exportiert: '+file
   })
 }
@@ -130,7 +140,8 @@ onMounted(refresh)
               <button v-for="(s,i) in preview.series" :key="s.control_id" :class="{chosen:mini===i}" @click="mini=Number(i)">{{s.control_name}}</button>
             </div></div>
             <p>{{preview.item.lot}} · {{preview.item.device}} · {{preview.item.identifier}}</p>
-            <ControlChart :key="preview.ticket+mini" :chart="peek.chart" compact/>
+            <ChartLayers :layers="layers"/>
+            <ControlChart :layers="layers" :canSetup="!preview.evidence" @setup="setupPreview" :key="preview.ticket+mini" :chart="peek.chart" compact/>
             <div class="bar"><small>{{peek.included_count}} Werte · {{peek.unit}}</small><button class="plain" @click="run(()=>select(preview.item))">Zur Charge →</button></div>
           </article>
           <article v-else><h2>Kontrollverlauf</h2><p>Die Grafik erscheint mit dem ersten passenden Prüfprofil und validierten Kontrollwerten.</p>
@@ -214,13 +225,14 @@ onMounted(refresh)
               <div>VK<strong>{{metrics.cv!=null?number(metrics.cv)+' %':'–'}}</strong></div>
             </template>
           </div>
-          <ControlChart :key="view.ticket+control" :chart="series.chart"/>
+          <ChartLayers :layers="layers"/>
+          <ControlChart :layers="layers" :canSetup="!view.evidence" @setup="ask('qcSave')" :key="view.ticket+control" :chart="series.chart"/>
         </article>
         <article v-if="tab==='Quellen'">
           <h2>{{view.included.length}} geeignete Werte · {{view.excluded.length}} ausgeschlossen</h2>
-          <table><thead><tr><th>Messzeit</th><th>Kontrolle</th><th>IST / SOLL</th><th>Anwender / Validiert durch</th><th>Prüfung</th></tr></thead>
+          <table><thead><tr><th>Messzeit</th><th>Kontrolle</th><th>IST / SOLL<br>MIN / MAX</th><th>Anwender / Validiert durch</th><th>Prüfung</th></tr></thead>
           <tbody><tr v-for="(p,i) in [...view.excluded,...view.included]" :key="i">
-            <td>{{dateTime(p.measured_at)}}</td><td>{{p.control_name}}</td><td>{{p.raw.IST}} / {{p.raw.SOLL}}</td>
+            <td>{{dateTime(p.measured_at)}}</td><td>{{p.control_name}}</td><td>{{p.raw.IST}} / {{p.raw.SOLL}}<br>{{p.raw.MIN}} / {{p.raw.MAX}}</td>
             <td>{{view.people[p.run_id]?.user||'–'}} / {{view.people[p.run_id]?.validated||'–'}}</td>
             <td :class="{attention:p.reasons.length}">{{p.reasons.map(reason).join(' · ')||'Validiert'}}
               <button v-if="view.people[p.run_id]?.review" @click="$emit('review',view.people[p.run_id].review)">Zum Prüfplatz</button></td>
@@ -229,9 +241,15 @@ onMounted(refresh)
         <article v-if="tab==='Abschluss & PDF'||!series">
           <template v-if="view.evidence">
             <h2>PDF-Nachweis · Abschluss {{view.evidence}}</h2>
-            <p>Der originale Bericht bleibt unverändert. Erklärungen sind nur in der optionalen Ausgabe enthalten.</p>
-            <div class="bar"><label><input type="checkbox" v-model="explain"> Mit Erläuterungen</label>
-              <button class="primary" @click="download">PDF exportieren</button></div>
+            <div class="bar"><span>Gespeicherter Abschluss · unverändert</span>
+              <button class="primary" @click="download(false)">Original-PDF exportieren</button></div>
+            <section v-if="series">
+              <h2>Druckkopie</h2>
+              <p>Die Auswahl gilt für das Diagramm und die Kopie aller Kontrollen.</p>
+              <ChartLayers :layers="layers"/>
+              <div class="bar"><label><input type="checkbox" v-model="explain"> Mit Erläuterungen</label>
+                <button @click="download(true)">Druckkopie speichern</button></div>
+            </section>
             <section v-if="view.canReopen"><button @click="ask('qcReopen')">Charge wieder öffnen …</button></section>
           </template>
           <template v-else>
@@ -250,7 +268,7 @@ onMounted(refresh)
     :disabled="pending==='qcClose'?!!view.excluded.length:pending==='qcReopen'?!note.trim():false" @confirm="commit" @cancel="pending='';error=''">
     <p>{{row.name}} · {{row.identifier}} · {{row.lot}} · {{row.device}}</p>
     <template v-if="pending==='qcClose'">
-      <p>Der Abschluss speichert die aktuelle Auswertung samt PDF dauerhaft. {{row.count}} Messungen · {{view.included.length}} Kontrollwerte.</p>
+      <p>Das Original-PDF enthält immer alle verfügbaren Grenzen. Der Abschluss ist dauerhaft. {{row.count}} Messungen · {{view.included.length}} Kontrollwerte.</p>
     </template>
     <label v-else-if="pending==='qcReopen'">Begründung <input v-model="note" required></label>
     <template v-else>

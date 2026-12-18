@@ -23,7 +23,7 @@ class StatisticsView(ttk.Frame):
                  on_reopen_qc: Callable[[], None] | None = None,
                  on_close_qc: Callable[[], None] | None = None,
                  on_qc_report_selected: Callable[[], None] | None = None,
-                 on_export_qc: Callable[[], None] | None = None) -> None:
+                 on_export_qc: Callable[..., None] | None = None) -> None:
         super().__init__(master, style="Content.TFrame")
         self._on_open_qc = on_refresh
         self._on_qc_selected = on_qc_selected or (lambda: None)
@@ -31,7 +31,7 @@ class StatisticsView(ttk.Frame):
         self._on_reopen_qc = on_reopen_qc or (lambda: None)
         self._on_close_qc = on_close_qc or (lambda: None)
         self._on_qc_report_selected = on_qc_report_selected or (lambda: None)
-        self._on_export_qc = on_export_qc or (lambda: None)
+        self._on_export_qc = on_export_qc or (lambda **_: None)
         self._qc_analysis: QCAnalysisView | None = None
         self._qc_model = None
         self._qc_version_ids = {}
@@ -158,6 +158,11 @@ class StatisticsView(ttk.Frame):
         self._qc_chart_tab, self._qc_values_tab, self._qc_westgard_tab = chart, values, westgard
         for panel, title in ((chart, "Diagramm"), (values, "Einzelwerte"), (westgard, "Westgard")):
             self._qc_tabs.add(panel, text=title)
+        switches = ttk.Frame(chart, style="CardInner.TFrame")
+        switches.pack(fill="x")
+        self._qc_manufacturer, self._qc_sd = tk.BooleanVar(value=True), tk.BooleanVar(value=True)
+        for label, variable in (("Herstellergrenzen anzeigen", self._qc_manufacturer), ("SD-Grenzen anzeigen", self._qc_sd)):
+            ttk.Checkbutton(switches, text=label, variable=variable, command=self._reset_qc_chart).pack(side="left", padx=4)
         self._qc_canvas = tk.Canvas(chart, height=230, background="#fbfdff", highlightthickness=1, highlightbackground="#dbe4ed")
         self._qc_canvas.pack(fill="x", pady=(8, 4))
         self._qc_canvas.bind("<Configure>", lambda _event: self._draw_qc_chart())
@@ -171,8 +176,8 @@ class StatisticsView(ttk.Frame):
         self._qc_point_info.pack(anchor="w", pady=4)
         frame, self._qc_findings = create_scrollable_tree(westgard, ("rule", "status", "reason"), ("Regel", "Befund", "Verfügbarkeit / Grund"), height=5, autohide=True)
         frame.pack(fill="both", expand=True, pady=(8, 0))
-        frame, self._qc_source_tree = create_scrollable_tree(values, ("date", "control", "actual", "target", "state"),
-            ("Messdatum", "Kontrolle", "IST", "SOLL", "Eignung / Klärgrund"), height=5, autohide=True)
+        frame, self._qc_source_tree = create_scrollable_tree(values, ("date", "control", "actual", "target", "bounds", "state"),
+            ("Messdatum", "Kontrolle", "IST", "SOLL", "MIN / MAX", "Eignung / Klärgrund"), height=5, autohide=True)
         frame.pack(fill="both", expand=True, pady=(8, 0))
         self._qc_actions = ttk.Frame(body, style="CardInner.TFrame")
         self._qc_actions.pack(fill="x")
@@ -194,10 +199,15 @@ class StatisticsView(ttk.Frame):
         self._qc_version_combo = ttk.Combobox(history_row, textvariable=self._qc_version, state="readonly", width=1, style="Statistics.TCombobox", font=("Segoe UI", 9))
         self._qc_version_combo.grid(row=0, column=1, sticky="nsew", padx=(0, 8))
         self._qc_version_combo.bind("<<ComboboxSelected>>", lambda _event: self._on_qc_report_selected())
-        self._qc_export = ttk.Button(history_row, text="PDF speichern", state="disabled", command=self._on_export_qc, style="Statistics.TButton")
+        self._qc_export = ttk.Button(history_row, text="Original-PDF", state="disabled", command=self._on_export_qc, style="Statistics.TButton")
         self._qc_export.grid(row=0, column=2, sticky="nsew")
         self._qc_include_explanations = tk.BooleanVar(value=False)
-        ttk.Checkbutton(footer, text="Erläuterungen zur Diagrammauswertung mitdrucken", variable=self._qc_include_explanations).pack(anchor="w")
+        copies = ttk.Frame(footer, style="CardInner.TFrame")
+        copies.pack(fill="x")
+        self._qc_copy = ttk.Button(copies, text="Druckkopie speichern", command=lambda: self._on_export_qc(print_copy=True),
+                                   state="disabled", style="Statistics.TButton")
+        self._qc_copy.pack(side="right")
+        ttk.Checkbutton(copies, text="Druckkopie mit Erläuterungen", variable=self._qc_include_explanations).pack(side="left")
         for tree in (self._qc_tree, self._qc_source_tree, self._qc_findings):
             tree.configure(style="Statistics.Treeview")
             for column in tree.cget("columns"):
@@ -272,9 +282,10 @@ class StatisticsView(ttk.Frame):
                 continue
             columns = tuple(tree.cget("columns"))
             values = [tree.item(item, "values") for item in tree.get_children()]
-            minima = {column: heading_font.measure(tree.heading(column, "text")) + 24 for column in columns}
+            padding = 18 if tree is self._qc_source_tree else 24
+            minima = {column: heading_font.measure(tree.heading(column, "text")) + padding for column in columns}
             desired = {column: max(minima[column], min(320 if column == flexible else 220,
-                max((font.measure(str(value[index])) + 24 for value in values), default=minima[column]))) for index, column in enumerate(columns)}
+                max((font.measure(str(value[index])) + padding for value in values), default=minima[column]))) for index, column in enumerate(columns)}
             available = tree.winfo_width() - 4
             if sum(desired.values()) > available:
                 desired[flexible] = max(minima[flexible], desired[flexible] - (sum(desired.values()) - available))
@@ -366,6 +377,7 @@ class StatisticsView(ttk.Frame):
         self._qc_findings.delete(*self._qc_findings.get_children())
         self._qc_close.configure(state="disabled")
         self._qc_export.configure(state="disabled")
+        self._qc_copy.configure(state="disabled")
         self._qc_source_tree.delete(*self._qc_source_tree.get_children())
         self._qc_configure.configure(state="disabled")
         self._qc_reopen.configure(state="disabled")
@@ -436,7 +448,8 @@ class StatisticsView(ttk.Frame):
             for reason in point["reasons"]:
                 reasons.append(labels.get(reason, f"{reason[:-8].upper()}-Wert klären" if reason.endswith("_invalid") else "Nachweis klären"))
             self._qc_source_tree.insert("", "end", values=(point["measured_at"] or "Unlesbar", point["control_name"],
-                str(point["raw"].get("IST") or ""), str(point["raw"].get("SOLL") or ""), "; ".join(reasons) or "Eindeutig validiert"))
+                str(point["raw"].get("IST") or ""), str(point["raw"].get("SOLL") or ""),
+                f"{point['raw'].get('MIN') or '–'} / {point['raw'].get('MAX') or '–'}", "; ".join(reasons) or "Eindeutig validiert"))
 
     def selected_qc_analysis(self) -> QCAnalysisView | None:
         return self._qc_analysis
@@ -448,6 +461,7 @@ class StatisticsView(ttk.Frame):
         self._qc_analysis = None
         self._qc_close.configure(state="disabled")
         self._qc_export.configure(state="disabled")
+        self._qc_copy.configure(state="disabled")
         self._qc_statistics.configure(text="Lade geprüfte Auswertung …")
 
     def render_qc_analysis(self, analysis: QCAnalysisView, versions: Sequence[QCReportVersion]) -> None:
@@ -455,6 +469,7 @@ class StatisticsView(ttk.Frame):
         self._show_qc_case_context(analysis.case)
         self._qc_analysis = analysis
         self._qc_model = analysis.model
+        self._qc_model["computed_series"] = analysis.display_series
         self._qc_version_ids = {"Aktuelle Auswertung": None} if analysis.case.state != "closed" else {}
         for index, version in enumerate(versions, 1):
             self._qc_version_ids[f"Nachweis {index} · {format_timestamp(version.created_at_utc)}"] = version.version_id
@@ -470,6 +485,7 @@ class StatisticsView(ttk.Frame):
             self._qc_summary.configure(text=f"Gespeicherter Nachweis · Profilfassung {source['profile_version_id']} · {source['population_count']} eingefrorene Messungen. Heutige Quellen ändern diesen Nachweis nicht.")
         self._qc_close.configure(state="normal" if analysis.case.state == "open" and analysis.evidence_lot_version_id is None and source["included"] else "disabled")
         self._qc_export.configure(state="normal" if analysis.evidence_lot_version_id is not None else "disabled")
+        self._qc_copy.configure(state="normal" if analysis.evidence_lot_version_id is not None else "disabled")
         self._render_qc_control()
         self._schedule_layout()
 
@@ -490,6 +506,9 @@ class StatisticsView(ttk.Frame):
         identifier = self._qc_control_ids.get(self._qc_control.get())
         return next((series for series in self._qc_model["computed_series"] if series["control_id"] == identifier), None) if self._qc_model else None
 
+    def _qc_scale(self, chart):
+        return chart["scales"][f"{int(self._qc_manufacturer.get())}{int(self._qc_sd.get())}"]
+
     def _render_qc_control(self) -> None:
         series = self._qc_series()
         if series is None:
@@ -498,8 +517,15 @@ class StatisticsView(ttk.Frame):
         actual = f"{Decimal(qmma['value']):.6g} {series['unit']}" if qmma["available"] else self._qc_reason(qmma["reason"])
         relative = f"{Decimal(qmma['relative_percent']):.6g} %" if qmma["relative_percent"] is not None else self._qc_reason(qmma["relative_reason"])
         sd_text = f"SD {Decimal(sd['sd']):.6g} · Referenzmitte {Decimal(sd['center']):.6g}" if sd["available"] else self._qc_reason(sd["reason"])
+        state = series["chart"]["limits"]["state"]
+        if not sd["available"]:
+            sd_text = "SD-Referenz fehlt: " + sd_text if sd["reason"] != "sd_reference_missing" else "SD-Referenz fehlt"
+        if state == "conflict":
+            sd_text += " · Konflikt: unterschiedliche Herstellergrenzen (MIN / MAX siehe Einzelwerte)"
+        elif state == "unavailable" and self._qc_manufacturer.get():
+            sd_text += " · Herstellergrenzen fehlen oder sind ungültig"
         self._qc_statistics.configure(text=f"QMMA: {actual} · relativ: {relative} · n = {qmma['n']}\n{sd_text}. Menschliche Validierung bleibt getrennt.")
-        self._qc_chart_range = tuple(map(float, (*series["chart"]["x_range"], *series["chart"]["y_range"])))
+        self._qc_chart_range = tuple(map(float, (*series["chart"]["x_range"], *self._qc_scale(series["chart"])["range"])))
         self._qc_findings.delete(*self._qc_findings.get_children())
         self._qc_point_info.configure(text="Keine geeigneten auswählbaren Messpunkte." if not series["chart"]["points"] else "Messpunkt anklicken; Mausrad zoomt, Ziehen verschiebt.")
         self._draw_qc_chart()
@@ -518,7 +544,7 @@ class StatisticsView(ttk.Frame):
         if series is None or self._qc_chart_range is None:
             return
         left, top = 55, 15
-        width, height = max(10, canvas.winfo_width() - 110), max(10, canvas.winfo_height() - 55)
+        width, height = max(10, canvas.winfo_width() - 206), max(10, canvas.winfo_height() - 55)
         xlo, xhi, ylo, yhi = self._qc_chart_range
         if not (all(math.isfinite(value) for value in (xlo, xhi, ylo, yhi, xhi - xlo, yhi - ylo)) and xhi > xlo and yhi > ylo):
             canvas.create_text(80, 40, anchor="w", text="Diagrammskala nicht darstellbar; Kennzahlen bleiben lesbar.")
@@ -530,14 +556,26 @@ class StatisticsView(ttk.Frame):
             return xlo <= float(point["x"]) <= xhi and ylo <= float(point["y"]) <= yhi
         canvas.create_rectangle(left, top, left + width, top + height, outline="#7c8794")
         chart = series["chart"]
-        for band in chart["bands"]:
-            y = xy(xlo, band["value"])[1]
-            if top <= y <= top + height:
-                canvas.create_line(left, y, left + width, y, fill="#aebbcf")
-                canvas.create_text(left + width + 4, y, text=f"{band['sd_multiple']:+d} SD", anchor="w", font=("Segoe UI", 8))
-        if chart["target"] is not None and ylo <= float(chart["target"]) <= yhi:
-            y = xy(xlo, chart["target"])[1]
-            canvas.create_line(left, y, left + width, y, fill="#287b51", width=2)
+        limits = chart["limits"]
+        if self._qc_manufacturer.get() and limits["state"] == "uniform":
+            upper, lower = max(top, xy(xlo, limits["max"])[1]), min(top + height, xy(xlo, limits["min"])[1])
+            if upper < lower:
+                canvas.create_rectangle(left, upper, left + width, lower, fill="#e2f5e9", outline="")
+        styles = {"target": ("#087448", ()), "limit": ("#bb2136", (9, 4)), "sd0": ("#355878", (8, 3, 2, 3)),
+                  "sd1": ("#536679", (4, 4)), "sd2": ("#b05004", (6, 3)), "sd3": ("#af1430", (2, 3))}
+        lines = [line for line in self._qc_scale(chart)["lines"] if ylo <= float(line["value"]) <= yhi]
+        gap = min(19, height / max(1, len(lines)-1))
+        previous = top - gap
+        right = left + width
+        for i, line in enumerate(lines):
+            y = xy(xlo, line["value"])[1]
+            row = min(top + height - gap * (len(lines)-1-i), max(y, previous+gap))
+            previous = row
+            color, dash = styles[line["kind"]]
+            canvas.create_line(left, y, right, y, fill=color, dash=dash, width=1 if dash else 2)
+            canvas.create_line(right, y, right+9, row, fill=color)
+            label = "/".join(line["labels"]) + "  " + format(Decimal(line["value"]), ".6g").translate(str.maketrans(".", ","))
+            canvas.create_text(right+12, row, text=label, anchor="w", fill=color, font=("Segoe UI", 8), tags=("qc-limit",))
         points = {point["point_key"]: point for point in chart["points"]}
         for segment in chart["segments"]:
             selected = [points[key] for key in segment if key in points]
@@ -549,6 +587,8 @@ class StatisticsView(ttk.Frame):
                 continue
             x, y = xy(point["x"], point["y"])
             color = "#ba3030" if point["run_status"] == "reject" else ("#b87016" if point["run_status"] == "warning" else "#356ab4")
+            if self._qc_manufacturer.get() and point["outside"]:
+                canvas.create_polygon(x, y-8, x+8, y, x, y+8, x-8, y, fill="", outline="#bb2136", width=2)
             marker = canvas.create_oval(x - 4, y - 4, x + 4, y + 4, fill=color, outline=color)
             self._qc_chart_hits[marker] = point
         canvas.create_text(left - 6, top, text=f"{yhi:.4g}", anchor="ne")
@@ -568,7 +608,12 @@ class StatisticsView(ttk.Frame):
 
     def _show_qc_point(self, point) -> None:
         shown_z = format(Decimal(point['z']), ".6g") if point['z'] is not None else "nicht verfügbar"
-        self._qc_point_info.configure(text=f"Messung {point['run_id']} · {point['measured_at']} · IST {point['raw'].get('IST', '–')} / SOLL {point['raw'].get('SOLL', '–')} · z {shown_z} · Revision {point['revision_id']} · Validierung {point.get('validation_id')}" + (" · Messreihenfolge mehrdeutig" if point["order_ambiguous"] else ""))
+        info = ""
+        if self._qc_manufacturer.get():
+            info = f"MIN {point['raw'].get('MIN', '–')} / MAX {point['raw'].get('MAX', '–')} · "
+            if point.get("outside"):
+                info = "Außerhalb der Herstellergrenzen · " + info
+        self._qc_point_info.configure(text=info + f"Messung {point['run_id']} · {point['measured_at']} · IST {point['raw'].get('IST', '–')} / SOLL {point['raw'].get('SOLL', '–')} · z {shown_z} · Revision {point['revision_id']} · Validierung {point.get('validation_id')}" + (" · Messreihenfolge mehrdeutig" if point["order_ambiguous"] else ""))
         self._qc_findings.delete(*self._qc_findings.get_children())
         statuses = {"reject": "Ablehnungsbefund", "warning": "Warnung", "unavailable": "Nicht verfügbar", "pass": "Kein Befund", "disabled": "Nicht ausgewählt", "not_triggered": "Prüfsignal fehlt"}
         for finding in point["findings"]:

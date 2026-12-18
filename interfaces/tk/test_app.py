@@ -3337,22 +3337,23 @@ class AnalyzerDesktopApp(tk.Tk):
         self._task_runner.submit("qc-witnesses", lambda: self._services.results.list_qc_close_witnesses(detail),
             on_success=loaded, on_error=self._show_qc_error)
 
-    def _export_qc_report(self) -> None:
+    def _export_qc_report(self, *, print_copy=False) -> None:
         view = self._views["statistics"]
         analysis = view.selected_qc_analysis()
         if analysis is None or analysis.evidence_lot_version_id is None:
             return
-        destination = filedialog.asksaveasfilename(parent=self, title="Gespeicherten PDF-Nachweis exportieren",
-            initialfile="QC-Auswertung.pdf", defaultextension=".pdf", filetypes=[("PDF", "*.pdf")], confirmoverwrite=False)
+        destination = filedialog.asksaveasfilename(parent=self, title="Druckkopie speichern" if print_copy else "Gespeicherten PDF-Nachweis exportieren",
+            initialfile="QC-Druckkopie.pdf" if print_copy else "QC-Auswertung.pdf", defaultextension=".pdf", filetypes=[("PDF", "*.pdf")], confirmoverwrite=False)
         if not destination:
             return
         generation = self._qc_source_generation
-        include_explanations = view._qc_include_explanations.get()
+        include_explanations = print_copy and view._qc_include_explanations.get()
+        options = dict(print_copy=True, show_manufacturer=view._qc_manufacturer.get(), show_sd=view._qc_sd.get()) if print_copy else {}
         def saved(result):
             if generation == self._qc_source_generation and self._qc_store_is_displayed(analysis.case.store_path):
-                self._show_info_dialog(self, "PDF-Nachweis", "Die erweiterte Druckfassung wurde gespeichert." if include_explanations else "Der gespeicherte PDF-Nachweis wurde unverändert exportiert.")
+                self._show_info_dialog(self, "PDF-Nachweis", "Die Druckkopie wurde gespeichert." if print_copy else "Der gespeicherte PDF-Nachweis wurde unverändert exportiert.")
         self._task_runner.submit("qc-export", lambda: self._services.results.export_qc_report(analysis.case,
-            evidence_lot_version_id=analysis.evidence_lot_version_id, destination=destination, include_explanations=include_explanations), on_success=saved, on_error=self._show_qc_error)
+            evidence_lot_version_id=analysis.evidence_lot_version_id, destination=destination, include_explanations=include_explanations, **options), on_success=saved, on_error=self._show_qc_error)
 
     def _configure_qc_lot(self) -> None:
         from uuid import uuid4

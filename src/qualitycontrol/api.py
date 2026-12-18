@@ -7,7 +7,7 @@ from .store import (
 )
 from .profiles import suggest_controls, get_profile, list_profiles, save_profile
 from .sources import get_lot_sources, PopulationIndex as qc_population_index
-from .analysis import descriptive_statistics, analyze_lot
+from .analysis import display_series, descriptive_statistics, analyze_lot
 from .pdf_report import export_report_evidence, render_analysis_pdf
 
 from .processing import (processing_policies, save_processing_policy, import_decisions, record_skips,
@@ -22,7 +22,7 @@ __all__ = [
     "list_lots", "list_profiles", "open_lot", "reopen_lot", "save_profile", "suggest_controls",
     "lot_identity",
     "validate_store_spec",
-    "QCAnalysis", "QCReportError", "descriptive_statistics", "analyze_lot",
+    "QCAnalysis", "QCReportError", "display_series", "descriptive_statistics", "analyze_lot",
     "QCPdfReport", "export_report_evidence", "render_analysis_pdf",
     "get_sd_reference_context", "qc_population_index",
 ]
