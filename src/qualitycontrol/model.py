@@ -10,7 +10,7 @@ from typing import Any
 
 CURRENT_ANALYSIS_ID = "arev2-qc-analysis-v2"
 SUPPORTED_ANALYSIS_IDS = frozenset({"arev2-qc-analysis-v1", CURRENT_ANALYSIS_ID})
-SUPPORTED_RENDERER_IDS = frozenset({"arev2-qc-pdf-v1", "arev2-qc-pdf-v2", "arev2-qc-pdf-v3"})
+SUPPORTED_RENDERER_IDS = frozenset({"arev2-qc-pdf-v1", "arev2-qc-pdf-v2", "arev2-qc-pdf-v3", "arev2-qc-pdf-v4"})
 
 
 def sd_parameter_definition(profile: object, control_id: str) -> dict[str, str] | None:

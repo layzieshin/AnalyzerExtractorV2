@@ -12,11 +12,13 @@ defineEmits<{logout:[];home:[]}>()
 let linked=props.target
 const entries=ref<Entry[]>([]), item=ref<Case>(), search=ref('')
 const loading=ref(''), error=ref(''), saved=ref(''), comment=ref(''), dialog=ref<HTMLDialogElement>()
+const failure=ref(''),reason=ref('')
+const failed=computed(()=>item.value?.analyzer==='failed'||!!failure.value)
 const busy=computed(()=>!!loading.value || props.leaving)
 const rail=ref(true), focus=ref(''), mode=ref(''), area=ref<HTMLElement>()
 const viewer=ref<InstanceType<typeof Document>>()
 const start=ref(0), count=ref(0), past=ref<number[]>([])
-const filtered=computed(()=>entries.value.filter(e=>[e.plate,e.assay,e.file,e.lot].join(' ').toLowerCase().includes(search.value.trim().toLowerCase())))
+const filtered=computed(()=>entries.value.filter(e=>[e.plate,e.assay,e.file,e.lot,e.analyzer==='failed'?'Wiederholung nötig Analysenlauf fehlgeschlagen':''].join(' ').toLowerCase().includes(search.value.trim().toLowerCase())))
 const visible=computed(()=>item.value?.rows.slice(start.value,start.value+count.value)||[])
 const last=computed(()=>start.value+count.value===item.value?.rows.length)
 const locked=computed(()=>!!(item.value?.blocked || item.value?.incomplete || item.value?.compare))
@@ -55,7 +57,7 @@ async function show(next:Case){
   start.value=count.value=0
   past.value=[]
   focus.value=''
-  comment.value=''
+  comment.value='';failure.value=reason.value=''
   docKey.value++
   await nextTick()
   await group()
@@ -127,14 +129,16 @@ function move(back=false){
     else{past.value.push(start.value); start.value+=count.value}
     return work('Ansicht wird geladen',group)
   }
-  work(back?'Vorherige Gruppe':last.value?'Validierung wird gespeichert':'Gruppe wird bestätigt', async()=>{
+  const acknowledge=failed.value
+  work(back?'Vorherige Gruppe':last.value?(acknowledge?'Kenntnisnahme wird gespeichert':'Validierung wird gespeichert'):'Gruppe wird bestätigt', async()=>{
     const result=await request<{ticket:string; start:number; saved?:boolean}>(back?'back':'confirm',
-      {ticket:c.ticket,keys:visible.value.map(f=>f.key),final:last.value,comment:comment.value})
+      {ticket:c.ticket,keys:visible.value.map(f=>f.key),final:last.value,comment:comment.value,
+       failureReason:acknowledge?failure.value:undefined})
     if(result.saved){
       const index=filtered.value.findIndex(e=>e.id===c.id)
       entries.value=entries.value.filter(e=>e.id!==c.id)
       item.value=undefined
-      saved.value=c.assay+' · validiert durch '+props.session.initials
+      saved.value=c.assay+(acknowledge?' · Gesehen – Analysenlauf fehlgeschlagen · ':' · validiert durch ')+props.session.initials
       const next=filtered.value[Math.max(index,0)]||filtered.value[0]
       if(next) await open(next.id)
     }else{
@@ -153,6 +157,7 @@ function keydown(e:KeyboardEvent){
 }
 const draftNote=ref('')
 function popup(name:string){
+  if(name==='failure')reason.value=failure.value
   if(name==='note') draftNote.value=comment.value
   mode.value=name
   dialog.value?.showModal()
@@ -171,11 +176,11 @@ onBeforeUnmount(()=>{window.removeEventListener('keydown',keydown);observer.disc
       <div class="queueTitle">Arbeitsliste <span>{{entries.length}}</span>
         <button class="icon" title="Aktualisieren" @click="refresh" :disabled="busy"><Icon name="refresh"/></button>
       </div>
-      <label class="search"><Icon name="search"/><input type="search" v-model="search" placeholder="Fälle suchen" title="Assay, Platte, Charge oder Datei" aria-label="Arbeitsliste filtern"></label>
+      <label class="search"><Icon name="search"/><input type="search" v-model="search" placeholder="Fälle suchen" title="Assay, Platte, Charge, Datei oder Wiederholung nötig" aria-label="Arbeitsliste filtern"></label>
       <div class="cases">
         <button v-for="e in filtered" :key="e.id" :aria-current="e.id===item?.id"
             @click="work('Bericht wird geladen',()=>open(e.id))" :disabled="busy || e.id===item?.id">
-          <strong>{{e.assay}}</strong>
+          <strong>{{e.assay}}</strong><span v-if="e.analyzer==='failed'">Wiederholung nötig</span>
           <span class="clip">{{e.plate || e.file}}</span>
           <small>{{e.date}} · {{e.time.slice(0,5)}} <em v-if="e.pending">Vergleich</em></small>
         </button>
@@ -197,6 +202,8 @@ onBeforeUnmount(()=>{window.removeEventListener('keydown',keydown);observer.disc
           <span>Gerät<strong>{{item.device}}</strong></span>
           <span>Charge<strong>{{item.lot}}</strong></span>
         </div>
+        <button v-if="item?.analyzer==='passed' && !item.compare" :disabled="busy || !!item.blocked || item.incomplete"
+          @click="popup('failure')">{{failure?'Ausfall ändern':'Ausfall melden …'}}</button>
         <button v-if="item" :disabled="busy || !!item.blocked" @click="popup('analyze')"><Icon name="refresh"/>Erneut analysieren</button>
         <button v-if="!rail" :disabled="busy" @click="$emit('logout')" title="Benutzer wechseln">{{session.initials}}<Icon name="out"/></button>
       </header>
@@ -222,6 +229,8 @@ onBeforeUnmount(()=>{window.removeEventListener('keydown',keydown);observer.disc
             {{item.blocked || (item.compare?'Vergleich eingeschränkt.':'Felder fehlen. Bitte Regel prüfen.')}}
             <button v-if="item.compare?.error" @click="popup('meta')">Grund</button>
           </div>
+          <div v-if="failed" class="warn" role="status">Analyse muss wiederholt werden · Von der Statistik ausgeschlossen
+            <strong v-if="item.rows.some(r=>!r.value)"> · Fehlende Werte am Original prüfen</strong></div>
           <div class="columns" :class="{compare:item.compare}">
             <span>Feld</span><span>{{item.compare?'Bisher':'Wert'}}</span><span>{{item.compare?'Neu':'PDF'}}</span>
           </div>
@@ -237,7 +246,7 @@ onBeforeUnmount(()=>{window.removeEventListener('keydown',keydown);observer.disc
             <button :disabled="!start || !!error" @click="move(true)" title="Vorherige Gruppe"><Icon name="left"/>Zurück</button>
             <button v-if="locked" class="primary" :disabled="last || !count" @click="move()">Weiter<Icon name="right"/></button>
             <button v-else class="primary" :disabled="!count || !!error" @click="move()">
-              <Icon v-if="last" name="check"/>{{last?'Mit '+session.initials+' validieren':'Gruppe bestätigen'}}<kbd>Enter <Icon name="enter"/></kbd>
+              <Icon v-if="last" name="check"/>{{last?(failed?'Als gesehen bestätigen':'Mit '+session.initials+' validieren'):'Gruppe bestätigen'}}<kbd>Enter <Icon name="enter"/></kbd>
             </button>
           </footer>
           <div v-if="item.compare" class="choices">
@@ -257,6 +266,15 @@ onBeforeUnmount(()=>{window.removeEventListener('keydown',keydown);observer.disc
         <p>Die aktuelle Regel wird auf das Original angewendet. Der bisherige Stand bleibt erhalten. Der Prüffortschritt und die ungespeicherte Notiz werden zurückgesetzt.</p>
         <button @click="dialog?.close()">Abbrechen</button>
         <button class="primary" @click="change('analyze')">Analyse starten</button>
+      </template>
+      <template v-else-if="mode==='failure'">
+        <h2>Analysenlauf fehlgeschlagen</h2>
+        <p>{{item?.assay}} · {{item?.plate}} – Gerätekriterien erfüllt.</p>
+        <p>Nur bei einem Fehlversuch. Bei falsch ausgelesenen Werten bitte die Regel prüfen. Gespeichert wird erst mit „Als gesehen bestätigen“.</p>
+        <label>Kurze Begründung (Pflichtfeld)<textarea v-model="reason" rows="3" maxlength="1000"></textarea></label>
+        <button @click="dialog?.close()">Abbrechen</button>
+        <button v-if="failure" @click="failure='';dialog?.close()">Kennzeichnung entfernen</button>
+        <button class="primary" :disabled="!reason.trim()" @click="failure=reason.trim();dialog?.close()">Ausfall vormerken</button>
       </template>
       <template v-else-if="mode==='note'">
         <h2>Kommentar zur Validierung</h2>

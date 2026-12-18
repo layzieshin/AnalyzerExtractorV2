@@ -563,18 +563,23 @@ class StatisticsView(ttk.Frame):
                 canvas.create_rectangle(left, upper, left + width, lower, fill="#e2f5e9", outline="")
         styles = {"target": ("#087448", ()), "limit": ("#bb2136", (9, 4)), "sd0": ("#355878", (8, 3, 2, 3)),
                   "sd1": ("#536679", (4, 4)), "sd2": ("#b05004", (6, 3)), "sd3": ("#af1430", (2, 3))}
-        lines = [line for line in self._qc_scale(chart)["lines"] if ylo <= float(line["value"]) <= yhi]
+        lines = [line for line in self._qc_scale(chart)["lines"]
+                 if line["kind"] == "limit" or ylo <= float(line["value"]) <= yhi]
         gap = min(19, height / max(1, len(lines)-1))
         previous = top - gap
         right = left + width
         for i, line in enumerate(lines):
-            y = xy(xlo, line["value"])[1]
+            value = float(line["value"])
+            edge = "↑ " if value > yhi else "↓ " if value < ylo else ""
+            y = xy(xlo, max(ylo, min(value, yhi)))[1]
             row = min(top + height - gap * (len(lines)-1-i), max(y, previous+gap))
             previous = row
             color, dash = styles[line["kind"]]
-            canvas.create_line(left, y, right, y, fill=color, dash=dash, width=1 if dash else 2)
-            canvas.create_line(right, y, right+9, row, fill=color)
-            label = "/".join(line["labels"]) + "  " + format(Decimal(line["value"]), ".6g").translate(str.maketrans(".", ","))
+            if not edge:
+                canvas.create_line(left, y, right, y, fill=color, dash=dash, width=1 if dash else 2)
+                canvas.create_line(right, y, right+9, row, fill=color)
+            number = line["value"] if edge else format(Decimal(line["value"]), ".6g")
+            label = edge + "/".join(line["labels"]) + "  " + number.replace(".", ",")
             canvas.create_text(right+12, row, text=label, anchor="w", fill=color, font=("Segoe UI", 8), tags=("qc-limit",))
         points = {point["point_key"]: point for point in chart["points"]}
         for segment in chart["segments"]:

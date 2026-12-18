@@ -84,10 +84,16 @@ def test_no_session_no_catchup_and_settings_persist(tmp_path):
     assert len(services.results.list_open_validation_cases())==1
 
 
-def test_rejected_device_report_is_not_partially_released(tmp_path):
-    services, pdf = fixture(tmp_path, statuses=("Validationskriterien erfüllt","Validationskriterien nicht erfüllt"))
+@pytest.mark.parametrize("negative", ["nicht erfüllt", "nicht erfuellt"])
+@pytest.mark.parametrize("reverse", [True, False])
+def test_rejected_device_assay_is_independent(tmp_path, negative, reverse):
+    statuses = ["Validationskriterien erfüllt", "Validationskriterien " + negative]
+    services, pdf = fixture(tmp_path, statuses=statuses[::-1] if reverse else statuses)
     result, = services.import_for_session("RR",active=lambda:True,paths=[str(pdf)])
-    assert result["status"] == "FAILED" and result["automatic"] == 0
+    assert result["status"] == "DONE" and result["automatic"] == 1
+    case, = services.results.list_open_validation_cases()
+    assert case.analyzer_status == "failed"
+    assert case.assay_name == ("Assay A" if reverse else "Assay B")
 
 
 def test_watch_uses_current_session(tmp_path,monkeypatch):

@@ -74,6 +74,7 @@ def clone_ruleset_to_draft(
     target_assay_name: str,
     overwrite: bool = False,
     include_fields: bool = True,
+    *, expected_source: dict | None = None,
 ) -> Dict[str, Any]:
     source_assay_key = source_assay_key.strip()
     target_assay_key = target_assay_key.strip()
@@ -90,6 +91,8 @@ def clone_ruleset_to_draft(
         data = deepcopy(source_data)
         data["assay_key"] = target_assay_key
         data["assay_name"] = target_assay_name
+        if expected_source is not None and data != expected_source:
+            raise RuleSuiteError("Vorlage geändert. Bitte neu prüfen.")
     else:
         data = _header_only_payload(source_data, target_assay_key, target_assay_name)
 

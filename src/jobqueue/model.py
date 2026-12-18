@@ -17,3 +17,4 @@ class QueueJob:
     content_sha256: str = ""
     attempt_id: str = ""
     identity_binding: dict = field(default_factory=dict)
+    newly_created: bool = field(default=False, compare=False)

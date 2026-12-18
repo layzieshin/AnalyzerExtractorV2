@@ -38,7 +38,7 @@ __all__ = [
     "check_authoring_readiness",
     "check_candidates",
     "check_required_fields",
-    "clone_ruleset_to_draft",
+    "clone_ruleset_to_draft", "trial_template",
     "create_blank_draft",
     "create_authoring_proof",
     "create_draft",
@@ -625,6 +625,11 @@ def list_rulesuite_inventory(project_root: str, kind: str = "all") -> List[Dict[
     from .inventory import list_rulesuite_inventory as _impl
 
     return _impl(project_root, kind=kind)
+
+
+def trial_template(project_root, source_key, section, *, store, proof, confirmation=None):
+    from .compatibility import trial_template as _trial
+    return _trial(project_root, source_key, section, store=store, proof=proof, confirmation=confirmation)
 
 
 def clone_ruleset_to_draft(

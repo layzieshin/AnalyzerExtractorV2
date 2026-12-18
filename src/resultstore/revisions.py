@@ -85,6 +85,18 @@ def project_run(conn: sqlite3.Connection, run: dict[str, Any]) -> dict[str, Any]
                 run["pending_revision"] = pending
                 run["selection_token"] += f"|pending:{pending['revision_id']}"
                 keys = configured_fields(pending["result"].get("ruleset", {}))
+        if "run_failure_reviews" in tables:
+            cursor = conn.execute("SELECT * FROM run_failure_reviews WHERE run_id=?", (run_id,))
+            seen = cursor.fetchone()
+            if seen:
+                receipt = dict(zip([col[0] for col in cursor.description], seen))
+                if (any(not receipt.get(key) or receipt[key] != run.get(key)
+                        for key in ("pdf_sha256", "assay_block_hash", "selection_token"))
+                        or receipt["revision_id"] != run["revision_id"]
+                        or not all(receipt[key].strip() for key in ("initials", "seen_at", "reason", "request_id"))
+                        or receipt["origin"] not in {"device", "manual"}):
+                    raise ValueError("failure_review_binding_mismatch")
+                run["failure_review"] = receipt
         run["configured_fields"] = keys
         run["missing_fields"] = missing_fields(run["payload"], keys)
         payload = run["payload"]

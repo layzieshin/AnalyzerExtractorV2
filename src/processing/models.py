@@ -15,6 +15,7 @@ class ProcessingConfig:
     sqlite_busy_timeout_ms: int = 5000
     sqlite_retry_count: int = 3
     sqlite_retry_sleep_s: float = 0.2
+    year_path: str = ""
 
     def __post_init__(self) -> None:
         # Legacy callers can still pass both/excel; workers never select Excel.
@@ -42,3 +43,4 @@ class ProcessingJob:
     worker_id: str = ""
     attempts: int = 0
     last_error: str = ""
+    newly_created: bool = False

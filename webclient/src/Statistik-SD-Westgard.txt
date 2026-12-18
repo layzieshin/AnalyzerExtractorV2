@@ -1,0 +1,65 @@
+Statistik | SD und Westgard einrichten
+
+1. Prüfprofil anlegen
+Öffne Statistik → Prüfprofile. Wähle Test und Gerät. Eine Vorlage
+übernimmt Feldvorschläge, nicht die fachliche Festlegung für den neuen Test.
+Prüfe Einheit und Schreibweise (z. B. Ratio und Dezimalkomma), DATUM
+(%d.%m.%Y) und ggf. ZEIT (%H:%M:%S). Eine eindeutige Laufkennung
+verbindet die Kontrollen eines analytischen Laufs. Eine Charge umfasst
+oft mehrere Läufe und ist deshalb keine geeignete Laufkennung.
+
+Lege je Kontrolle eine eigene Zeile an. Prüfe am Bericht:
+IST = tatsächlich gemessen, SOLL = Zielwert, MIN und MAX = untere
+und obere Herstellergrenze. Nicht den Zielwert als Ergebnis übernehmen.
+Speichere das Profil. Messreihen bleiben nach Gerät, Kennung und Charge
+getrennt. Die relative QMMA-Grenze ist keine SD-Grenze.
+
+2. Referenz für jede Kontrolle wählen
+Öffne die Charge und wähle das Profil. Über „Charge einrichten“ oder
+„SD-Referenz einrichten“ gibt es zwei Wege:
+• Manuelle SD: positive, belegte Streuung in der Einheit der Kontrolle.
+  Die Referenzmitte ist SOLL. Herkunft im Profil dokumentieren.
+• Messreihe bestätigen: Quellen und Auswahl vorher prüfen. Die Mitte
+  ist der Mittelwert dieser Referenzserie, die SD ihre Stichproben-SD.
+  Neue Messungen verschieben diese Referenz nicht automatisch.
+Ohne geeignete bestätigte Referenz bleiben SD-Linien und davon abhängige
+Prüfungen nicht verfügbar. Prüfe die Quellen, die Einheit und die
+Zuordnung zum Profil. SD (Messreihe) beschreibt die aktuellen Werte
+und ersetzt keine Referenz. Nur nach den Vorgaben eures Labors bestätigen.
+
+3. Verlauf lesen
+Jeder Punkt ist eine Messung; der Abstand steht nicht für die verstrichene
+Zeit. Pfeile zeigen MIN oder MAX außerhalb des Ausschnitts. Bei abweichenden
+Grenzen die einzelnen Werte unter Quellen prüfen. Über Pfeiltasten-Schaltflächen
+oder einen Klick auf den Punkt die Messung auswählen und Westgard aufklappen.
+Die Schalter ändern Grafik und Druckkopie, nicht Prüfung oder Original.
+
+4. Klassische Westgard-Prüfung in ARE
+z = (IST − Referenzmitte) / Referenz-SD. Beispiel: Mitte 10, SD 2,
+IST 15 ergibt z = +2,5. Alle Zahlen unten sind Beispiele in SD-Einheiten,
+keine Vorgaben. Erst wenn ein Wert des Laufs mehr als 2 SD abweicht,
+prüft ARE auf Ablehnung. Das gilt auch bei abgeschalteter 1_2s-Anzeige.
+Ein Wert genau auf der jeweiligen Grenze überschreitet sie nicht.
+
+1_2s · Warnung: Ein Wert liegt mehr als 2 SD von der Mitte entfernt, z. B. +2,3 SD.
+
+1_3s · Ablehnung: Ein Wert liegt jenseits von 3 SD, z. B. −3,1 SD.
+
+2_2s · Ablehnung: Zwei aufeinanderfolgende Werte derselben Kontrolle oder zwei Kontrollen im selben Lauf liegen auf derselben Seite jenseits von 2 SD, z. B. +2,1 und +2,4.
+
+R_4s · Ablehnung: Im selben Lauf liegt eine Kontrolle über +2 SD und eine unter −2 SD, z. B. +2,3 und −2,1. Nicht zwischen Läufen.
+
+4_1s · Ablehnung: Vier Werte auf derselben Seite jenseits von 1 SD, z. B. +1,2 / +1,3 / +1,4 / +2,1.
+
+10x · Ablehnung: Zehn Werte durchgehend auf derselben Seite der Mitte, z. B. neunmal +0,5 und zuletzt +2,1 SD.
+
+Verlaufsregeln benötigen eine eindeutige Folge je Kontrolle. Bei 4_1s
+und 10x kann auch eine vollständige, ausreichend große Gruppe im selben
+Lauf auf derselben Seite zählen. Es werden keine beliebigen Teilgruppen
+kombiniert. Bei gleicher Messzeit die Zeitzuordnung prüfen.
+
+Warnung ist noch keine Ablehnung. Nicht ausgelöst bedeutet, dass der
+Auslöser für die klassische Prüfung fehlte. Nicht auswertbar ist kein
+Bestehen: Prüfe SD, Anzahl der Werte, Datum, Uhrzeit und Laufkennung.
+Deaktiviert bedeutet, dass die Regel nicht ausgewählt war. Eine Ablehnung
+ist ein Prüfergebnis; die Entscheidung am Prüfplatz bleibt davon getrennt.

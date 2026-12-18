@@ -16,10 +16,23 @@ class ExtractionError(RuntimeError):
 
 
 class Extractor:
-    def extract_record(self, assay_text: str, ruleset: RuleSet, device_id: str = "DEFAULT_DEVICE") -> AssayRecord:
+    def extract_record(self, assay_text: str, ruleset: RuleSet, device_id: str = "DEFAULT_DEVICE", *, failure_review=False) -> AssayRecord:
         rs = ruleset.data
         lot_id = self._extract_lot_id(assay_text, rs["lot_rule"])
-        data = self._extract_fields(assay_text, rs["extract_rules"])
+        try:
+            data = self._extract_fields(assay_text, rs["extract_rules"])
+        except ExtractionError as exc:
+            # The caller has proved a negative instrument status for this section.
+            # Missing results remain NULL. Never infer them from calibrators or limits.
+            protected = {"PLATTE", "DATUM", "ZEIT", "TEST", "CHARGE", "ANWENDER",
+                         "VALIDATION", "HALTBARKEIT", "date", "time", "user", "plate_name",
+                         "test", "lot_id", "lot_expiry_yymmdd", "lot_expiry_date", "Haltbarkeit"}
+            protected.update(rs["extract_rules"].get("dedupe_fields") or ())
+            if not failure_review or not exc.missing_fields or protected.intersection(exc.missing_fields):
+                raise
+            data = exc.partial_data
+            for key in exc.missing_fields:
+                data[key] = None
         dedupe_key, dedupe_version, dedupe_basis = self._build_dedupe(ruleset, rs, data, device_id, lot_id)
         return AssayRecord(
             assay_key=ruleset.assay_key,
@@ -40,7 +53,7 @@ class Extractor:
             raise ExtractionError("lot_id not found")
         return (m.group(1) if m.groups() else m.group(0)).strip()
 
-    def _extract_fields(self, text: str, extract_rules: Dict[str, Any], *, spans=None) -> Dict[str, Any]:
+    def _extract_fields(self, text: str, extract_rules: Dict[str, Any], *, spans=None, inspection=None) -> Dict[str, Any]:
         fields = extract_rules.get("fields", [])
         if not isinstance(fields, list) or not fields:
             raise ExtractionError("extract_rules.fields missing/empty")
@@ -81,6 +94,12 @@ class Extractor:
                     search_text = "\n".join(lines[start:])
 
             m = re.search(regex, search_text)
+            if inspection is not None:
+                candidates = re.finditer(regex, search_text)
+                first = next(candidates, None)
+                value = ((first.group(1 if first.groups() else 0) or "").strip() if first else "")
+                status = "multiple" if next(candidates, None) else "ok" if value else "missing"
+                inspection.append(dict(key=key, value=value[:500], status=status))
             if not m:
                 empty_keys.append(str(key))
                 out[key] = None

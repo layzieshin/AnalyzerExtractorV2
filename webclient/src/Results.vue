@@ -46,9 +46,14 @@ watch(()=>props.reports,()=>{detail.value=undefined;dupes.value=undefined})
           <button :disabled="!detail.available" @click="run(()=>request('openReport',{id:detail.id}))">PDF öffnen</button></div>
       </div>
       <article v-for="r in detail.runs" :key="r.target">
-        <div class="bar"><div><h2>{{r.name}}</h2><small v-if="r.withoutStatistics">Ohne Statistik · gemäß Regel beim Import</small><p>{{r.device}} · Charge {{r.lot}} · {{r.revision?'Revision '+r.revision:'Original'}}</p></div>
+        <div class="bar"><div><h2>{{r.name}}</h2><small v-if="r.withoutStatistics && !r.failure">Ohne Statistik · gemäß Regel beim Import</small><p>{{r.device}} · Charge {{r.lot}} · {{r.revision?'Revision '+r.revision:'Original'}}</p></div>
           <strong v-if="r.conflict">Zuordnung prüfen</strong>
-          <button v-else-if="!r.validation" class="primary" @click="$emit('review',r.target)">{{r.pending?'Vergleich öffnen':'Zum Prüfplatz'}}</button>
+          <button v-else-if="!r.validation&&!r.failure" class="primary" @click="$emit('review',r.target)">{{r.pending?'Vergleich öffnen':'Zum Prüfplatz'}}</button>
+        </div>
+        <div class="approval" v-if="r.failure">
+          <strong>Gesehen – Analysenlauf fehlgeschlagen · {{r.failure.initials}} · {{r.failure.seen_at}}</strong>
+          <p>Analyse muss wiederholt werden · Von der Statistik ausgeschlossen</p>
+          <p>{{r.failure.origin==='device'?'Analyzer':'Manuell'}}: {{r.failure.reason}}</p>
         </div>
         <div class="approval" v-if="r.validation">
           <strong>{{r.validation.rule?'Automatisch validiert':'Manuell validiert'}} · {{r.validation.by}} · {{r.validation.date}}</strong>
@@ -93,7 +98,7 @@ watch(()=>props.reports,()=>{detail.value=undefined;dupes.value=undefined})
         <tbody><tr v-for="row in rows.slice(index,index+size)" :key="row.id">
           <td><button class="link" @click="show(row.id)">{{row.file}}</button></td>
           <td>{{row.assays.join(', ')}}<small>{{row.devices.join(' · ')}}</small></td>
-          <td>{{row.date}}</td><td>{{row.validation}}<small>{{row.status}}</small></td>
+          <td>{{row.date}}</td><td>{{row.validation}}<small>Import: {{row.status}}</small></td>
         </tr></tbody>
       </table>
       <p v-if="!rows.length">Keine passenden Berichte.</p>

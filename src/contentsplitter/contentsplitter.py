@@ -14,7 +14,21 @@ class ContentSplitError(RuntimeError):
     pass
 
 
-_STATUS = re.compile(r"Validationskriterien\s+(?:nicht\s+)?er(?:füllt|fuellt)", re.IGNORECASE)
+_STATUS = re.compile(r"Validationskriterien\s+(?:nicht\s+)?er(?:füllt|fuellt)\b", re.IGNORECASE)
+
+
+def analyzer_status(block: str) -> str:
+    """Only unanimous, complete markers in this exact section count."""
+    states = set()
+    for marker in re.finditer(r"\bValidationskriterien\b", block, re.I):
+        match = _STATUS.match(block, marker.start())
+        if not match:
+            return "unclear"
+        states.add("failed" if "nicht" in match.group().casefold() else "passed")
+    return states.pop() if len(states) == 1 else "unclear"
+
+
+
 _PLATE_TIME = re.compile(r"Plattenname:\s*(\S.*?)\s+Zeit:\s*(\d{2}:\d{2}:\d{2})(?:\s+.*)?")
 _OPERATOR_DATE = re.compile(r"Anwender:\s*(\S.*?)\s+Datum:\s*(\d{2}\.\d{2}\.\d{4})(?:\s+.*)?")
 

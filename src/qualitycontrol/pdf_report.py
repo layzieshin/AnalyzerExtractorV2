@@ -55,7 +55,9 @@ def _reason(value: str) -> str:
 class _PDFWriter:
     """Pagination and vector presentation only; all statistics are frozen input."""
 
-    def __init__(self, fitz, document, model_hash: str):
+    def __init__(self, fitz, document, model_hash: str, *, incomplete=False):
+        self.heading_text = ("Vorschau: Offene Messungen – kein Abschluss" if incomplete else
+                             "Validierte Kit-Chargen-Auswertung")
         self.fitz, self.document, self.model_hash = fitz, document, model_hash
         self.font = fitz.Font("helv")
         self.fallback_font = fitz.Font("cjk")
@@ -73,7 +75,7 @@ class _PDFWriter:
         self.page.insert_font(fontname="qcfont", fontbuffer=self.font.buffer)
         self._fallback_added = False
         self.y = 42
-        self.line("Validierte Kit-Chargen-Auswertung", size=14, color=(0.10, 0.18, 0.31))
+        self.line(self.heading_text, size=14, color=(0.10, 0.18, 0.31))
         self.y += 6
         self._body_start = self.y
         if self.section:
@@ -205,51 +207,63 @@ class _PDFWriter:
         if self.y + 240 > 790:
             self.new_page()
         left, top, width, height = 78.0, self.y + 10, 365.0, 170.0
-        xlo, xhi = map(float, chart["x_range"])
+        observations = chart["points"]
         scale = chart["scales"][mode]
         ylo, yhi = map(float, scale["range"])
-        if not all(math.isfinite(value) for value in (xlo, xhi, ylo, yhi)) or not (xhi > xlo and yhi > ylo):
+        if not all(math.isfinite(value) for value in (ylo, yhi)) or yhi <= ylo:
             raise QCReportError("Die Diagrammskala ist nicht darstellbar.")
-        def xy(x, y):
-            return (left + (float(x) - xlo) / (xhi - xlo) * width, top + height - (float(y) - ylo) / (yhi - ylo) * height)
+        def ordinate(value):
+            return top + height - (float(value) - ylo) / (yhi - ylo) * height
+        def xy(point):
+            fraction = point["slot"] / (len(observations) - 1) if len(observations) > 1 else 0.5
+            return (left + 10 + fraction * (width - 20), ordinate(point["y"]))
         limits = chart["limits"]
-        if mode[0] == "1" and limits["state"] == "uniform" and limits["min"] != limits["max"]:
-            self.page.draw_rect((left, xy(xlo, limits["max"])[1], left + width, xy(xlo, limits["min"])[1]),
-                                color=None, fill=(0.93, 0.98, 0.95))
+        if mode[0] == "1" and limits["state"] == "uniform":
+            lo, hi = max(ylo, float(limits["min"])), min(yhi, float(limits["max"]))
+            if hi > lo:
+                self.page.draw_rect((left, ordinate(hi), left + width, ordinate(lo)),
+                                    color=None, fill=(0.93, 0.98, 0.95))
         self.page.draw_rect((left, top, left + width, top + height), color=(0.25, 0.30, 0.36), width=0.6)
         styles = {"target": ((0.04, 0.43, 0.23), None), "limit": ((0.75, 0.13, 0.18), "[6 3] 0"),
                   "sd0": ((0.20, 0.30, 0.46), "[6 2 1 2] 0"), "sd1": ((0.35, 0.40, 0.45), "[3 3] 0"),
                   "sd2": ((0.74, 0.34, 0.01), "[4 2] 0"), "sd3": ((0.69, 0.10, 0.19), "[1 2] 0")}
         lines = scale["lines"]
-        previous = top - 12
+        right = left + width
         for i, line in enumerate(lines):
-            y = xy(xlo, line["value"])[1]
             color, dash = styles[line["kind"]]
-            right = left + width
-            label_y = min(top + height - 11 * (len(lines) - i - 1), max(y, previous + 11))
-            previous = label_y
-            self.page.draw_line((left, y), (right, y), color=color, dashes=dash, width=0.9 if not dash else 0.65)
-            self.page.draw_line((right, y), (right + 10, label_y), color=color, width=0.5)
+            label_y = top + 6 + 16 * i
+            edge = line.get("edge")
+            if edge:
+                y, sign = (top, 1) if edge == "above" else (top + height, -1)
+                for x, tip, direction in ((right - 5, y, sign), (right + 12, label_y - sign * 4, sign)):
+                    self.page.draw_line((x, tip), (x, tip + direction * 9), color=color)
+                    self.page.draw_polyline([(x-3, tip + direction*4), (x, tip), (x+3, tip + direction*4)], color=color)
+            else:
+                y = ordinate(line["value"])
+                self.page.draw_line((left, y), (right, y), color=color, dashes=dash, width=0.9 if not dash else 0.65)
+                self.page.draw_line((right + 4, label_y), (right + 20, label_y), color=color, dashes=dash, width=0.9)
             label = " / ".join(line["labels"]) + "  " + line["value"].replace(".", ",")
-            if sum(self.glyph(c, 8)[1] for c in label) > 102:
+            if not edge and sum(self.glyph(c, 8)[1] for c in label) > 90:
                 label = "/".join(line["labels"]) + " " + format(Decimal(line["value"]), ".6g").replace(".", ",")
-            self.draw_text(right + 13, label_y + 3, label, size=7.5, color=color)
-        points = {point["point_key"]: point for point in chart["points"]}
+            size = 7 if line["kind"].startswith("sd") else 7.5
+            self.draw_text(right + 23, label_y + 2, label, size=min(size, size * 92 / max(1, sum(self.glyph(c, size)[1] for c in label))), color=color)
+        points = {point["point_key"]: point for point in observations}
         for segment in chart["segments"]:
             selected = [points[key] for key in segment if key in points]
             for before, after in zip(selected, selected[1:]):
-                self.page.draw_line(xy(before["x"], before["y"]), xy(after["x"], after["y"]), color=(0.18, 0.36, 0.64), width=0.7)
+                self.page.draw_line(xy(before), xy(after), color=(0.18, 0.36, 0.64), width=0.7)
         for point in points.values():
             color = (0.72, 0.18, 0.18) if point["run_status"] == "reject" else ((0.80, 0.48, 0.10) if point["run_status"] == "warning" else (0.18, 0.36, 0.64))
             if mode[0] == "1" and point["outside"]:
-                x, y = xy(point["x"], point["y"])
+                x, y = xy(point)
                 self.page.draw_polyline([(x, y-5), (x+5, y), (x, y+5), (x-5, y)], closePath=True,
                                         color=styles["limit"][0], width=1.1)
-            self.page.draw_circle(xy(point["x"], point["y"]), 2.5, color=color, fill=color)
+            self.page.draw_circle(xy(point), 2.5, color=color, fill=color)
         self.page.insert_text((36, top + 10), f"{yhi:.4g}", fontsize=7, fontname="qcfont")
         self.page.insert_text((36, top + height), f"{ylo:.4g}", fontsize=7, fontname="qcfont")
         if points:
-            for bound, right_aligned in ((xlo, False), (xhi, True)):
+            for index, right_aligned in ([(0, False), (-1, True)] if len(observations) > 1 else [(0, False)]):
+                bound = float(observations[index]["x"])
                 try:
                     ordinal = math.floor(bound)
                     measured = datetime.fromordinal(ordinal) + timedelta(seconds=round((bound - ordinal) * 86400))
@@ -260,7 +274,7 @@ class _PDFWriter:
                 x = left + width - text_width if right_aligned else left
                 self.draw_text(x, top + height + 13, label, size=7)
         self.y = top + height + 30
-        self.paragraph(f"{chart['x_label'] if show_time else 'Extrahiertes Messdatum'} · {chart['y_label']}", size=8)
+        self.paragraph(f"Messfolge · {chart['x_label'] if show_time else 'Extrahiertes Messdatum'} · {chart['y_label']}", size=8)
 
 
 def _point_display(source, point):
@@ -313,7 +327,8 @@ def _render_model(fitz, analysis: QCAnalysis, *, include_explanations: bool = Fa
     def measurement_labels(run):
         return ", ".join(value if show_time else value.split("T")[0] for value in run["measurement_dates"])
     with fitz.open() as document:
-        writer = _PDFWriter(fitz, document, analysis.model_sha256)
+        writer = _PDFWriter(fitz, document, analysis.model_sha256,
+                            incomplete=bool(source.get('excluded')) or not source.get('included'))
         legends = []
         device = next((item for item in source["inventory_snapshot"]["devices"] if item["device_id"] == source["device_id"]), {})
         assay_name = str(model.get("presentation", {}).get("assay_name") or "Assayname fehlt")

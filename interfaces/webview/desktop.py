@@ -47,6 +47,8 @@ class Session:
         if self.workspace and action.startswith("rule"):
             self.review = None
             return self.workspace.author(action, args, selection)
+        if self.workspace and action in Workspace.year_actions:
+            return self.workspace.handle(action, args, selection)
         if self.workspace and (action in self.workspace.actions or action in self.workspace.tools):
             if action not in {"watch", "overview"}:
                 self.review = None

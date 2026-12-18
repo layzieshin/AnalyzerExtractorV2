@@ -1,8 +1,11 @@
 <script setup lang="ts">
+import QcTip from './QcTip.vue'
 import {ref,computed,onMounted} from 'vue'
 import {useTask} from './useTask'
 import type {Request} from './bridge'
 import {dateTime,number,reason} from './statistics'
+import guide from './Statistik-SD-Westgard.txt?raw'
+import QcPrint from './QcPrint.vue'
 import ProfileList from './ProfileList.vue'
 import Icon from './Icon.vue'
 import ChartLayers from './ChartLayers.vue'
@@ -52,6 +55,7 @@ async function inspect(item:any){
   if(late(item))tab.value='Abschluss & PDF'
   else if(item.pending)tab.value='Quellen'
 }
+const printing=ref(false)
 const pending=ref(''),note=ref(''),explain=ref(false),choices=ref<any>({})
 const series=computed(()=>view.value?.series[control.value])
 const metrics=computed(()=>view.value?.metrics?.[series.value?.control_id])
@@ -108,6 +112,7 @@ onMounted(refresh)
   <div class="notice" v-if="message">{{message}}</div>
   <p v-if="busy">Statistik wird geladen …</p>
   <div class="stack stats" :inert="busy&&!pending">
+    <details class="qcGuide"><summary>Anleitung · SD und Westgard</summary><div>{{guide}}</div></details>
     <template v-if="!row">
       <div class="bar"><div class="tabs">
         <button v-for="name in ['Übersicht','Chargen','Archiv','Prüfprofile']" :key="name"
@@ -152,10 +157,10 @@ onMounted(refresh)
         <div class="bar"><h2>{{section==='Archiv'?'Abgeschlossene Chargen':'Offene Chargen'}} · {{filtered.length}}</h2>
           <button v-if="section==='Übersicht'" class="plain" @click="page('Chargen')">Alle anzeigen →</button></div>
         <div class="filters" v-if="section!=='Übersicht'">
-          <input type="search" aria-label="Suche" v-model="filter" placeholder="Assay oder Charge">
-          <select v-model="device" aria-label="Gerät"><option value="">Alle Geräte</option>
+          <QcTip topic="Suche" text="Tippe einen Teil des Assaynamens oder der Charge ein, z. B. MPO."/><input type="search" aria-label="Suche" v-model="filter" placeholder="Assay oder Charge">
+          <QcTip topic="Gerät" text="Zeigt nur die Chargen eines Geräts. Alle Geräte hebt den Filter auf."/><select v-model="device" aria-label="Gerät"><option value="">Alle Geräte</option>
             <option v-for="[id,d] in new Map(rows.map(r=>[r.deviceId,r.device]))" :key="id" :value="id">{{d}}</option></select>
-          <select v-model="state" aria-label="Status"><option value="">Alle Zustände</option>
+          <QcTip topic="Status" text="Klärung nötig zeigt offene Aufgaben. Im Archiv findest du auch Nachträge zu Abschlüssen."/><select v-model="state" aria-label="Status"><option value="">Alle Zustände</option>
             <option v-if="section==='Archiv'" value="late">Nachträge</option>
             <template v-else><option value="needs">Klärung nötig</option><option value="open">Eingerichtet</option>
               <option value="unconfigured">Nicht eingerichtet</option></template></select>
@@ -187,6 +192,7 @@ onMounted(refresh)
           <option disabled :value="0">Prüfprofil wählen</option>
           <option v-for="[id,name] in row.profiles" :key="id" :value="id">{{name}} · Fassung {{id}}</option>
         </select>
+        <QcTip v-if="row.profiles.length&&!view?.evidence" topic="Prüfprofil" text="Wähle die passende Fassung für Test und Gerät. Die Zuordnung bestätigst du über Charge einrichten."/>
       </div>
       <p v-if="!profile">Bitte zuerst ein Prüfprofil für dieses Gerät und diesen Assay auswählen.</p>
       <template v-if="view">
@@ -196,7 +202,7 @@ onMounted(refresh)
           <button @click="tab='Quellen'">Offene Messungen anzeigen</button></div>
         <div class="notice" v-if="view.note">{{view.note}}</div>
         <div v-if="view.versions.length" class="bar">
-          <label>Berichtsstand <select v-model="version" @change="run(load)">
+          <label><span>Berichtsstand<QcTip topic="Berichtsstand" text="Rufe z. B. den ersten Abschluss auf. Alte Nachweise bleiben unverändert."/></span><select v-model="version" @change="run(load)">
             <option :value="0">{{row.state==='closed'?'Letzter Abschluss':'Aktuelle Messungen'}}</option>
             <option v-for="v in view.versions" :key="v.id" :value="v.id">{{dateTime(v.date.slice(0,10))}} · Abschluss {{v.id}}</option>
           </select></label>
@@ -208,6 +214,7 @@ onMounted(refresh)
               <button v-for="(s,i) in view.series" :key="s.control_id" :class="{primary:i===control}" @click="control=Number(i)">{{s.control_name}}</button>
             </div>
             <span>{{series.included_count}} Werte · {{series.excluded_count}} ausgeschlossen</span>
+            <button v-if="view.evidence||(row.state==='open'&&profile===row.profile&&view.included.length)" @click="printing=true">Druckvorschau</button>
             <button v-if="view.evidence" class="primary" @click="tab='Abschluss & PDF'">Bericht ansehen</button>
             <button v-else-if="row.state==='open'&&profile===row.profile" class="primary" :disabled="!!view.excluded.length||!view.included.length" @click="ask('qcClose')">Charge abschließen …</button>
             <button v-else class="primary" :disabled="!view.included.length" @click="ask('qcSave')">Charge einrichten …</button>
@@ -217,11 +224,11 @@ onMounted(refresh)
               SOLL {{number(series.qmma.target)}}</div>
             <div>QMMA relativ<strong>{{series.qmma.relative_percent!=null?number(series.qmma.relative_percent)+' %':reason(series.qmma.relative_reason)}}</strong>
               {{limits[series.qmma.limit_status]}}</div>
-            <div>SD-Referenz<strong>{{series.sd.available?number(series.sd.sd):reason(series.sd.reason)}}</strong>
+            <div>SD-Referenz<QcTip topic="Referenz" text="Fester Vergleichswert für die SD-Linien. Die Mitte ist SOLL oder der Mittelwert der bestätigten Serie."/><strong>{{series.sd.available?number(series.sd.sd):reason(series.sd.reason)}}</strong>
               Referenzmitte {{number(series.sd.center)}}</div>
             <template v-if="metrics">
               <div>Mittelwert<strong>{{number(metrics.mean)}}</strong></div>
-              <div>SD (Messreihe)<strong>{{number(metrics.sample)}}</strong></div>
+              <div>SD (Messreihe)<QcTip topic="Streuung" text="Streuung der gerade ausgewerteten Messungen. Dieser Wert wird nicht automatisch zur Referenz."/><strong>{{number(metrics.sample)}}</strong></div>
               <div>VK<strong>{{metrics.cv!=null?number(metrics.cv)+' %':'–'}}</strong></div>
             </template>
           </div>
@@ -242,12 +249,13 @@ onMounted(refresh)
           <template v-if="view.evidence">
             <h2>PDF-Nachweis · Abschluss {{view.evidence}}</h2>
             <div class="bar"><span>Gespeicherter Abschluss · unverändert</span>
+              <button @click="printing=true">Druckvorschau</button>
               <button class="primary" @click="download(false)">Original-PDF exportieren</button></div>
             <section v-if="series">
               <h2>Druckkopie</h2>
               <p>Die Auswahl gilt für das Diagramm und die Kopie aller Kontrollen.</p>
               <ChartLayers :layers="layers"/>
-              <div class="bar"><label><input type="checkbox" v-model="explain"> Mit Erläuterungen</label>
+              <div class="bar"><label><input type="checkbox" v-model="explain"> Mit Erläuterungen<QcTip topic="Erläuterungen" text="Die Druckkopie erhält zusätzlich Lesehinweise. Das Original bleibt unverändert."/></label>
                 <button @click="download(true)">Druckkopie speichern</button></div>
             </section>
             <section v-if="view.canReopen"><button @click="ask('qcReopen')">Charge wieder öffnen …</button></section>
@@ -258,28 +266,33 @@ onMounted(refresh)
             </div>
             <p v-if="!view.included.length">Noch keine geeigneten Kontrollwerte. Bitte Quellen prüfen.</p>
             <p v-else-if="row.state!=='open'||profile!==row.profile">Speichere das gewählte Prüfprofil für diese Charge. SD-Referenzen sind optional.</p>
-            <button v-else :disabled="!!view.excluded.length" class="primary" @click="ask('qcClose')">Charge abschließen …</button>
+            <div v-else class="actions">
+              <button @click="printing=true">Druckvorschau</button>
+              <button :disabled="!!view.excluded.length" class="primary" @click="ask('qcClose')">Charge abschließen …</button>
+            </div>
           </template>
         </article>
       </template>
     </template>
   </div>
+  <QcPrint v-if="printing&&view" :ticket="view.ticket" :layers="layers" :explain="explain" :request="request"
+    :blocked="!view.evidence&&!!view.excluded.length" :archived="!!view.evidence" :copyAvailable="!!series" @close="printing=false"/>
   <ConfirmAction v-if="pending" :title="actions[pending]" :action="actions[pending]" :busy="busy" :error="error"
     :disabled="pending==='qcClose'?!!view.excluded.length:pending==='qcReopen'?!note.trim():false" @confirm="commit" @cancel="pending='';error=''">
     <p>{{row.name}} · {{row.identifier}} · {{row.lot}} · {{row.device}}</p>
     <template v-if="pending==='qcClose'">
       <p>Das Original-PDF enthält immer alle verfügbaren Grenzen. Der Abschluss ist dauerhaft. {{row.count}} Messungen · {{view.included.length}} Kontrollwerte.</p>
     </template>
-    <label v-else-if="pending==='qcReopen'">Begründung <input v-model="note" required></label>
+    <label v-else-if="pending==='qcReopen'"><span>Begründung<QcTip topic="Wieder öffnen" text="Warum muss die Charge noch einmal bearbeitet werden? Beispiel: Nachtrag für eine Messung."/></span><input v-model="note" required></label>
     <template v-else>
       <p>SD-Referenz je Kontrolle · Prüfprofil {{profile}}</p>
       <div v-for="s in view.series" :key="s.control_id" class="plate">
-        <label>{{s.control_name}} <select v-model="choices[s.control_id].mode">
+        <label><span>{{s.control_name}}<QcTip topic="SD-Referenz" text="Manuell nutzt SOLL als Mitte. Eine bestätigte Reihe nutzt ihren Mittelwert und ihre Streuung. Prüfe zuerst die Quellen. Ohne Referenz fehlen SD-Linien."/></span><select v-model="choices[s.control_id].mode">
           <option v-if="view.refs[s.control_id]" value="keep">Bisherige Referenz behalten</option>
           <option value="manual">SD manuell</option><option value="baseline">Aktuelle Messreihe als Referenz bestätigen</option>
           <option value="none">{{view.refs[s.control_id]?'Referenz entfernen':'Keine Referenz'}}</option>
         </select></label>
-        <label v-if="choices[s.control_id].mode==='manual'">SD <input v-model="choices[s.control_id].value" placeholder="z. B. 1.5"></label>
+        <label v-if="choices[s.control_id].mode==='manual'"><span>SD<QcTip topic="SD" text="Belegte positive Streuung dieser Kontrolle, z. B. 1.5. Nicht SOLL oder die obere Grenze eingeben."/></span><input v-model="choices[s.control_id].value" placeholder="z. B. 1.5"></label>
       </div>
     </template>
   </ConfirmAction>

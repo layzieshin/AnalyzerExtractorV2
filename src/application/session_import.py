@@ -64,20 +64,25 @@ def _automatic(services, record, settings, rule, initials, active, result):
             result["note"] = "Nicht alle Messungen automatisch validiert. Bitte Ergebnisse prüfen."
 
 
-def import_for_session(services, initials, *, active, paths):
+def import_for_session(services, initials, *, active, paths, annual=None, resume=False):
     if not isinstance(initials, str) or not initials.strip() or not active():
         return []
     extraction = services.extraction
     settings = services.settings.load()
     rule = services.settings.automatic_rule()
-    old = {j.job_id for j in extraction.list_processing_items(create_missing=False)}
+    if annual and (settings != annual.settings or rule != annual.rule):
+        raise ValueError("Importkontext geändert.")
+    old = set() if annual else {j.job_id for j in extraction.list_processing_items(create_missing=False)}
     watching = paths is None
-    batch = extraction.run_watch_cycle() if watching else extraction.enqueue_manual_pdfs(paths)
+    params = {"year_source": annual.source} if annual else {}
+    batch = extraction.run_watch_cycle() if watching else extraction.enqueue_manual_pdfs(paths, **params)
     results = []
     for item in batch.outcomes:
         result = {"file": item.file_name, "status": item.outcome, "automatic": 0, "note": ""}
         results.append(result)
-        if item.outcome not in {"queued", "registered"} or not active():
+        if item.outcome == "error":
+            result["note"] = "Registrierung fehlgeschlagen. Quelle und vorhandenen Auftrag prüfen."
+        if (item.outcome not in {"queued", "registered"} and not (resume and item.outcome == "skipped")) or not active():
             continue
         if not item.job_id or item.job_id in old:
             result["status"] = "skipped"
@@ -91,10 +96,14 @@ def import_for_session(services, initials, *, active, paths):
                 result["status"] = "skipped"
                 continue
             prior = get_job_evidence(extraction.project_root, item.job_id, include_context=False)
-            fresh = prior is not None and not prior.state_available and not prior.error
-            with new_import_scope(item.job_id if fresh and rule.enabled else None):
+            fresh = (not resume and prior is not None
+                     and not prior.state_available and not prior.error)
+            with new_import_scope(item.job_id if fresh and rule.enabled and (not annual or annual.automatic) else None):
                 outcome = extraction.process_registered(record, settings)
                 result["status"] = outcome.queue_status or "PENDING"
+                if result["status"] == "FAILED":
+                    from .presentation import friendly_processing_message
+                    result["note"] = friendly_processing_message(outcome.message) or "Fehler – bitte Diagnose prüfen."
                 if (fresh and outcome.processed and outcome.job_id == item.job_id
                         and outcome.submit_status == "DONE" and outcome.queue_status == "DONE"):
                     from src.qualitycontrol.api import skip_receipt
@@ -108,7 +117,8 @@ def import_for_session(services, initials, *, active, paths):
                         if receipt.get("fully_skipped"):
                             result["status"] = "Vollständig übersprungen"
                             continue
-                    _automatic(services, record, settings, rule, initials, active, result)
+                    if not annual or annual.automatic:
+                        _automatic(services, record, settings, rule, initials, active, result)
         except Exception:
             result["note"] = "Verarbeitung prüfen. Keine automatische Wiederholung."
             if result["status"] in {"queued", "registered"}:

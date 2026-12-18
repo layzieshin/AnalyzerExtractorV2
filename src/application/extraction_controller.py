@@ -69,7 +69,7 @@ class ExtractionController:
     def project_root(self) -> Path:
         return self._project_root
 
-    def enqueue_manual_pdfs(self, paths: list[str] | tuple[str, ...]) -> ProcessingBatchSummary:
+    def enqueue_manual_pdfs(self, paths: list[str] | tuple[str, ...], *, year_source: str = "") -> ProcessingBatchSummary:
         outcomes: list[ProcessingEnqueueOutcome] = []
         queued = 0
         skipped = 0
@@ -84,7 +84,8 @@ class ExtractionController:
                     pdf_path,
                     source_kind=SOURCE_MANUAL,
                     enqueue=enqueue,
-                    source_label=_MANUAL_SOURCE,
+                    source_label=year_source or _MANUAL_SOURCE,
+                    **({"archive_mode": "monthly"} if year_source else {}),
                 )
                 record = result.record
                 if result.created and result.queue_status == "PENDING":
@@ -314,8 +315,9 @@ class ExtractionController:
     def list_job_diagnoses(self) -> list[JobDiagnosisItem]:
         diagnoses: list[JobDiagnosisItem] = []
         for job in list_processing_jobs(self._project_root):
-            evidence = get_job_evidence(self._project_root, job.job_id)
-            if str(job.status) != "FAILED" and not (evidence and evidence.retry_kind == "retired"):
+            evidence = get_job_evidence(self._project_root, job.job_id, include_context=False)
+            if str(job.status) != "FAILED" and not (evidence and (evidence.retry_kind == "retired" or
+                    any(step.get("step") == "unknown_sections" for step in evidence.steps))):
                 continue
             item = self.get_job_diagnosis(job.job_id)
             if item is not None:
@@ -330,6 +332,9 @@ class ExtractionController:
         evidence = get_job_evidence(self._project_root, job_id)
         state_error = evidence.error if evidence is not None and evidence.state_available else ""
         classified = classify_rework_diagnosis(job.last_error, state_error)
+        missing = evidence.missing_sections if job.status == "DONE" and evidence else ()
+        if missing:
+            classified = ("Teilbericht nicht importiert", "no_assay_detected")
         if classified is None:
             return None
         error_label, root_error = classified
@@ -352,8 +357,10 @@ class ExtractionController:
             error_label=error_label,
             root_error=root_error,
             context_label=context_label,
+            missing_sections=missing,
             friendly_message=(
-                "Historischer Ausgabeplan ist schreibgeschützt. Details bleiben zur Diagnose verfügbar."
+                "Fehlenden Test nach Regelaktivierung einzeln exportieren und importieren. Bereits importierte Tests bleiben erhalten."
+                if missing else "Historischer Ausgabeplan ist schreibgeschützt. Details bleiben zur Diagnose verfügbar."
                 if evidence is not None and evidence.retry_kind == "retired"
                 else friendly_processing_message(technical)
             ),
@@ -387,6 +394,7 @@ class ExtractionController:
             output_mode=desktop.output_mode,
             sqlite_path=desktop.sqlite_path,
             device_id=desktop.device_id,
+            year_path=desktop.year_path,
             queue_processing_ttl_s=runtime_defaults.queue_processing_ttl_s,
             queue_claim_lock_ttl_s=runtime_defaults.queue_claim_lock_ttl_s,
             queue_max_attempts=runtime_defaults.queue_max_attempts,

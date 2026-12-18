@@ -1,6 +1,6 @@
 export type Entry = {
   id:string; assay:string; file:string; device:string; lot:string; plate:string
-  date:string; time:string; pending:boolean
+  date:string; time:string; pending:boolean; analyzer?:string
 }
 export type Page = {src:string; number:number; count:number; width:number; height:number}
 export type Hit = {page:number; start:number; end:number; x:number; y:number; w:number; h:number}

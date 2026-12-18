@@ -13,7 +13,7 @@ __all__ = [
     "JobEvidence",
     "JobResult",
     "new_import_scope",
-    "get_job_diagnostic_sources",
+    "get_job_diagnostic_sources", "device_status",
     "get_job_evidence",
     "processing_eligibility_error",
     "reanalyze_run",
@@ -51,6 +51,11 @@ class JobEvidence:
     retry_kind: str = ""
     store_path: str = ""
     device_id: str = ""
+
+    @property
+    def missing_sections(self):
+        from .completion import missing_sections
+        return missing_sections(self.steps)
 
 
 @dataclass(frozen=True)
@@ -157,6 +162,25 @@ def reanalyze_run(project_root: str | Path, store_spec: dict[str, str], run_id: 
 
     return _reanalyze_run(project_root, store_spec, run_id,
         expected_selection_token=expected_selection_token, request_id=request_id, operator_initials=operator_initials)
+
+
+def device_status(row, project_root=None):
+    """Old, still-open imports: only trust the exact source section captured at import."""
+    proof = row.get("source_provenance") or {}
+    if "analyzer_status" in proof:
+        return proof["analyzer_status"]
+    if not project_root or not row.get("job_id") or not proof.get("assay_block_hash"):
+        return "unclear"
+    import hashlib
+    from src.contentsplitter.api import analyzer_status
+    try:
+        sources = get_job_diagnostic_sources(project_root, row["job_id"])
+        matches = [text for key, text in sources.block_texts if key == row["assay_key"]
+                   and hashlib.sha256(text.encode("utf-8")).hexdigest()
+                   == row.get("assay_block_hash") == proof["assay_block_hash"]] if sources else []
+        return analyzer_status(matches[0]) if len(matches) == 1 else "unclear"
+    except (OSError, ValueError, RuntimeError):
+        return "unclear"
 
 
 def get_job_diagnostic_sources(project_root: str | Path, job_id: str) -> JobDiagnosticSources | None:

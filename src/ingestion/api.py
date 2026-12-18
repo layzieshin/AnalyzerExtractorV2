@@ -35,6 +35,7 @@ from .service import (
     validate_watch_path_pair,
 )
 from .store import get_record, list_records
+from .year import guard_year_source, inspect_year, year_source
 from .monthly_models import ArchiveGroup, ArchiveSource, MonthlyArchiveError, MonthlyArchivePreview
 from .monthly_archive import commit_monthly_archive, preview_monthly_archive, recover_monthly_archive
 from .locations import find_pdf_locations, register_pdf_location, verified_pdf_location, verified_pdf_source
@@ -43,6 +44,7 @@ EnqueueCallable = Callable[[str, str, str | None], QueueJob]
 
 __all__ = [
     "EnqueueCallable",
+    "guard_year_source", "inspect_year", "year_source",
     "ImportRecord",
     "IngestionError",
     "PathResolution",

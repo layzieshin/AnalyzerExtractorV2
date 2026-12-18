@@ -166,7 +166,12 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="are-ui-") as folder:
         root = Path(folder)
         desktop="--desktop" in sys.argv
-        prepare(root,desktop=desktop)
+        if "--failure" in sys.argv:
+            from test_session_import import fixture
+            app, pdf = fixture(root, enabled=False, statuses=("Validationskriterien nicht erfüllt",))
+            app.import_for_session("QA", active=lambda: True, paths=[str(pdf)])
+        else:
+            prepare(root,desktop=desktop)
         if "--operations" in sys.argv:
             operations(root)
         services=create_desktop_services(root)

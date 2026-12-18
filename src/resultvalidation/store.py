@@ -17,7 +17,7 @@ from typing import Any
 from urllib.parse import quote
 
 from src.resultstore.api import get_result_run, get_result_store_status
-from src.jobcontroller.api import processing_eligibility_error, verify_completed_job
+from src.jobcontroller.api import device_status, processing_eligibility_error, verify_completed_job
 
 from .model import (
     AutomaticRunValidation,
@@ -170,6 +170,44 @@ def validate_run(
     return _first(store_spec, run_id, operator_initials, comment, expected_selection_token, request_id, project_root)
 
 
+
+def acknowledge_failure(store_spec, run_id, operator_initials, *, reason, expected_selection_token,
+                        request_id, project_root):
+    """Terminal acknowledgement; never a validation or an export permission."""
+    initials = _require_initials(operator_initials)
+    run_id = _coerce_run_id(run_id)
+    if not expected_selection_token or not request_id or not isinstance(reason, str) or len(reason) > 1000:
+        raise ValidationStateConflictError("Fehlversuch erneut prüfen.")
+    with _immediate_connection(_require_runs(store_spec, [run_id])) as conn:
+        _ensure_schema(conn)
+        row = _require_selected_state(store_spec, run_id, expected_selection_token, project_root, seeing=True)
+        proof = row.get("source_provenance") or {}
+        if (_effective_records(conn, run_id) or any(
+                not row.get(field) or row[field] != proof.get(field)
+                for field in ("pdf_sha256", "assay_block_hash", "assay_key"))):
+            raise ValidationStateConflictError("Messung nicht mehr offen oder Quelle unklar.")
+        status = device_status(row, project_root)
+        device = status == "failed"
+        reason = "Validationskriterien nicht erfüllt" if device else reason.strip()
+        if not reason or not device and status != "passed":
+            raise ValidationStateConflictError("Eindeutigen Gerätestatus und kurze Begründung prüfen.")
+        if conn.execute("SELECT 1 FROM duplicate_candidates WHERE status='pending' AND existing_run_id=?",
+                        (run_id,)).fetchone():
+            raise ValidationStateConflictError("Offenes Duplikat.")
+        conn.execute("""CREATE TABLE IF NOT EXISTS run_failure_reviews (
+            run_id INTEGER PRIMARY KEY, selection_token TEXT NOT NULL, revision_id INTEGER NOT NULL,
+            pdf_sha256 TEXT NOT NULL, assay_block_hash TEXT NOT NULL, origin TEXT NOT NULL,
+            reason TEXT NOT NULL, initials TEXT NOT NULL, seen_at TEXT NOT NULL, request_id TEXT UNIQUE NOT NULL)""")
+        previous = row.get("failure_review")
+        if previous:
+            if (previous["request_id"], previous["initials"], previous["reason"]) == (request_id, initials, reason):
+                return
+            raise ValidationStateConflictError("Fehlversuch bereits bestätigt.")
+        conn.execute("INSERT INTO run_failure_reviews VALUES (?,?,?,?,?,?,?,?,?,?)",
+                     (run_id, expected_selection_token, row["revision_id"], row["pdf_sha256"],
+                      row["assay_block_hash"], "device" if device else "manual", reason, initials, _utc_iso(), request_id))
+
+
 def _matches(state, rule):
     device = rule["device"]
     proof = state.get("source_provenance") or {}
@@ -219,6 +257,8 @@ def _first(store_spec, run_id, operator_initials, comment, expected_selection_to
         if repeated is not None:
             return repeated
         state = _require_selected_state(store_spec, checked_run_id, expected_selection_token, project_root)
+        if state.get("failure_review") or device_status(state, project_root) == "failed":
+            raise ValidationStateConflictError("Analysenlauf fehlgeschlagen. Nur als gesehen bestätigen.")
         heads = _effective_records(conn, checked_run_id)
         if len(heads) > 1:
             raise ValidationAmbiguousError(checked_run_id)
@@ -408,7 +448,7 @@ def _ensure_schema(conn: sqlite3.Connection) -> None:
     conn.execute("INSERT OR IGNORE INTO resultvalidation_schema_migrations VALUES (1, ?)", (_utc_iso(),))
 
 
-def _require_selected_state(store_spec: Mapping[str, Any], run_id: int, expected: str | None, project_root: str | None = None) -> dict[str, Any]:
+def _require_selected_state(store_spec: Mapping[str, Any], run_id: int, expected: str | None, project_root: str | None = None, *, seeing=False) -> dict[str, Any]:
     # Caller already holds BEGIN IMMEDIATE. Other writers cannot change selection
     # between this public read-only projection and our append.
     state = get_result_run(dict(store_spec), run_id)
@@ -424,7 +464,11 @@ def _require_selected_state(store_spec: Mapping[str, Any], run_id: int, expected
         raise ValidationStateConflictError(eligibility)
     if state.get("pending_revision"):
         raise ValidationStateConflictError("Bitte zuerst alte oder neue Werte im Vergleich auswaehlen.")
-    if state.get("missing_fields"):
+    proof = state.get("source_provenance") or {}
+    allowed_gaps = (seeing and proof.get("analyzer_status") == "failed"
+                    and not state.get("revision_id")
+                    and set(proof.get("failure_gaps", [])) == set(state.get("missing_fields", [])))
+    if state.get("missing_fields") and not allowed_gaps:
         raise ValidationStateConflictError("Nacharbeit erforderlich: leere konfigurierte Felder " + ", ".join(state["missing_fields"]))
     if expected is None:
         if state.get("selection_id") is not None or state.get("result_revisions"):

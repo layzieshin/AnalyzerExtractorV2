@@ -4,16 +4,20 @@ import {useTask} from './useTask'
 import type {Request} from './bridge'
 import Profile from './Profile.vue'
 const props=defineProps<{request:Request;initial?:string}>()
-const emit=defineEmits<{update:[]}>()
+const emit=defineEmits<{update:[];year:[]}>()
 const {run,busy,error,message}=useTask()
 const section=ref(props.initial||'Autovalidierung'),data=ref<any>()
-const paths=[['watch_input_path','Eingangsordner'],['watch_backup_path','Backupordner'],['sqlite_path','Ergebnisdatenbank']]
+const paths=[['year_path','Monatsimport · Jahresordner'],['watch_input_path','Eingangsordner'],['watch_backup_path','Backupordner'],['sqlite_path','Ergebnisdatenbank']]
 const fields=computed(()=>[...new Set<string>((Object.values(data.value.assays) as any[]).flatMap(a=>a.fields))].sort())
 const supported=computed(()=>(Object.values(data.value.assays) as any[]).filter(a=>a.fields.includes(data.value.rule.field)&&a.fields.includes('VALIDATION')))
+const year=ref('')
 function save(action:string,args:object={}){
   run(async()=>{
+    const previous=year.value
     data.value=await props.request(action,{ticket:data.value?.ticket,...args})
-    if(action!=='settings'){message.value='Gespeichert.';emit('update')}
+    year.value=data.value.config.year_path||''
+    if(action==='saveSettings' && year.value && previous!==year.value)emit('year')
+    else if(action!=='settings'){message.value='Gespeichert.';emit('update')}
   })
 }
 function path(key:string){
@@ -79,6 +83,7 @@ onMounted(()=>save('settings'))
         </select></label>
         <label>Ablage<select v-model="data.config.archive_mode"><option value="immediate">Sofort ins Backup</option><option value="monthly">Später im Monatsarchiv</option></select></label>
       </div>
+      <p>Monatsimport: Jahresordner (z. B. 2026) auswählen. Beim Start werden abgeschlossene Monate und Nachzügler vorgeschlagen. Kein Verschieben, unabhängig von der Ordnerüberwachung.</p>
       <label v-for="[key,name] in paths" :key="key" class="path">{{name}}
         <input readonly :value="data.config[key]" :title="data.config[key]" placeholder="Nicht ausgewählt">
         <button @click="path(key)">Auswählen</button>

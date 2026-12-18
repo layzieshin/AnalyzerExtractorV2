@@ -3,7 +3,11 @@ from pathlib import Path
 from uuid import uuid4
 
 from src.application.api import QualityControlApplicationError
-from .review import RequestError
+from .review import RequestError, _png
+
+
+class _PreviewSelection:
+    """Native lifetime token, never exposed to the client."""
 
 
 class Statistics:
@@ -12,10 +16,12 @@ class Statistics:
         self.results = results
         self.initials = initials
         self.ticket = ""
+        self.preview = None
         self.cases = {}
 
     def _list(self, selected=""):
         self.ticket = ""
+        self.preview = None
         self.cases = {uuid4().hex: c for c in self.results.list_qc_lots()}
         return [dict(id=k, name=c.assay_name, identifier=c.assay_key, device=c.device_name, lot=c.kit_lot,
                      state=c.state, deviceId=c.device_id, count=c.count, pending=c.pending,
@@ -25,6 +31,7 @@ class Statistics:
 
     def _show(self, args):
         self.ticket = ""
+        self.preview = _PreviewSelection()
         case = self.cases.get(args.get("id"))
         if not case:
             raise RequestError("Bitte die Chargenliste neu laden.")
@@ -79,6 +86,11 @@ class Statistics:
         if not self.ticket or args.get("ticket") != self.ticket:
             raise RequestError("Auswahl veraltet. Bitte die Auswertung neu laden.")
         detail = self.detail
+        if action == "qcPreview":
+            page, digest = self.results.preview_qc_report(detail, self.analysis, scope=self.preview,
+                page_index=args.get("page", 0), evidence_id=self.evidence, print_copy=args.get("printCopy", False),
+                manufacturer=args.get("manufacturer", True), sd=args.get("sd", True), explain=args.get("explain", False))
+            return dict(_png(page), sha256=digest)
         if action == "qcExport" and self.evidence:
             if not selection:
                 return None
@@ -95,7 +107,7 @@ class Statistics:
         if action == "qcClose" and detail.case.state == "open" and not self.evidence:
             if detail.source_manifest["excluded"]:
                 raise RequestError("Offene Messungen zuerst klären.")
-            self.results.close_qc_lot(detail, self.analysis, **audit)
+            self.results.close_qc_lot(detail, self.analysis, preview_scope=self.preview, **audit)
         elif action == "qcReopen" and self.evidence and args.get("reason", "").strip():
             self.results.reopen_qc_lot(detail, reason=args["reason"].strip(), **audit)
         elif action == "qcSave" and not self.evidence:

@@ -59,8 +59,17 @@ def test_statistics_evidence_and_selected_versions(tmp_path):
     check = dict(ticket=view["ticket"])
     with pytest.raises(RequestError):
         call("qcClose", **check)
+    page = call("qcPreview", **check)
+    assert page["src"].startswith("data:image/png;base64,") and page["count"] > 0
+    assert page["number"] == 0
+    alternative = call("qcPreview", **check, printCopy=True, manufacturer=False)
+    assert alternative["sha256"] != page["sha256"]
+    assert call("qcPreview", **check)["sha256"] == page["sha256"]
     closed = call("qcClose", confirm=True, **check)
     view = call("qcShow", id=closed[0]["id"])
+    assert call("qcPreview", ticket=view["ticket"])["sha256"] == page["sha256"] == view["versions"][0]["hash"]
+    with pytest.raises(RequestError):
+        call("qcPreview", **check)
     file = tmp_path / "report.pdf"
     assert call("qcExport", ticket=view["ticket"], selection=[str(file)]) == file.name
     assert hashlib.sha256(file.read_bytes()).hexdigest() == view["versions"][0]["hash"]
@@ -77,6 +86,28 @@ def test_statistics_evidence_and_selected_versions(tmp_path):
     assert old["profile"]==v["version_id"]
     with pytest.raises(RequestError):
         call("qcSave", ticket=old["ticket"], confirm=True, choices={})
+
+
+def test_qc_preview_does_not_close_or_survive_changed_sources(tmp_path):
+    from src.application.api import QualityControlApplicationError
+    from test_application_qualitycontrol import _open_controller_lot
+    spec, _ = fixture(tmp_path)
+    services = services_for(tmp_path, spec)
+    detail = _open_controller_lot(services)
+    result = services.results
+    analysis = result.get_qc_analysis(detail)
+    class Scope:
+        pass
+    scope = Scope()
+    page, digest = result.preview_qc_report(detail, analysis, scope=scope)
+    assert page.page_count >= 1 and len(digest) == 64
+    assert not result.list_qc_report_versions(detail.case)
+    add_run(spec, 3, data=payload("2026-01-03"))
+    with pytest.raises(QualityControlApplicationError, match="geändert|veraltet"):
+        result.close_qc_lot(detail, analysis, preview_scope=scope, operator_initials="QA", request_id="stale")
+    with pytest.raises(QualityControlApplicationError, match="geändert|veraltet"):
+        result.preview_qc_report(detail, analysis, scope=scope)
+    assert not result.list_qc_report_versions(detail.case)
 
 
 def test_archive_exact_selected_plate_and_confirmation(tmp_path):

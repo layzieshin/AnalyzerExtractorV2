@@ -214,6 +214,8 @@ def reanalyze_run(project_root: str | Path, store_spec: dict[str, str], run_id: 
         raise ResultRevisionError("Die Ergebnishistorie ist unlesbar. Bitte Datenbestand klaeren.")
     if state["selection_token"] != expected_selection_token:
         raise ResultRevisionConflictError("Die Messung hat sich geaendert. Bitte aktualisieren.")
+    if state.get("failure_review"):
+        raise ResultRevisionConflictError("Der Fehlversuch wurde bereits als gesehen bestätigt.")
     if list_run_validations_readonly(spec, [run_id]).latest(run_id) is not None:
         raise ResultRevisionConflictError("Die Messung ist bereits validiert.")
     from .api import processing_eligibility_error

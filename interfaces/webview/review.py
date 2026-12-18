@@ -35,7 +35,8 @@ def _entry(key, case):
     values = {field.field_key: field.value for field in case.fields}
     return {"id": key, "assay": case.assay_name, "file": case.file_name, "device": case.device_id,
             "lot": case.lot_id, "plate": values.get("PLATTE", ""), "date": values.get("DATUM", ""),
-            "time": values.get("ZEIT", ""), "pending": bool(case.comparison)}
+            "time": values.get("ZEIT", ""), "pending": bool(case.comparison),
+            "analyzer": case.analyzer_status}
 
 
 def _comparison(diff):
@@ -71,7 +72,8 @@ class Review:
     def _fresh(self, case):
         current = self.results.get_validation_case(case.report_id, case.run_id, store_path=case.store_path)
         if (case.selection_token != current.selection_token or case.fields != current.fields
-                or case.comparison != current.comparison or current.current_validation):
+                or case.comparison != current.comparison or current.current_validation or current.failure_review
+                or case.analyzer_status != current.analyzer_status):
             self.ticket = ""
             raise RequestError("Messung geändert. Bitte die Arbeitsliste aktualisieren.")
         return current
@@ -104,7 +106,8 @@ class Review:
         for missing in case.missing_fields:
             rows.setdefault(missing, {"key": missing, "value": ""})
         self.fields = list(dict.fromkeys(k for k in [*evidence.get("order", []), *rows] if k in rows))
-        self.incomplete = not rows or case.missing_fields or any(not row["value"].strip() for row in rows.values())
+        self.incomplete = not rows or (case.analyzer_status != "failed" and
+            (case.missing_fields or any(not row["value"].strip() for row in rows.values())))
         self.ticket = _id()
         return {**_entry(key, case), "ticket": self.ticket, "page": page, "text": evidence.get("text", ""),
                 "hits": evidence.get("hits", {}), "rows": [rows[k] for k in self.fields],
@@ -167,10 +170,16 @@ class Review:
                 comment = args.get("comment", "")
                 if not isinstance(comment, str) or len(comment) > 1000:
                     raise RequestError("Kommentar zu lang.")
+                reason = args.get("failureReason")
+                if case.analyzer_status == "failed" and reason != "":
+                    raise RequestError("Analysenlauf fehlgeschlagen. Als gesehen bestätigen.")
+                if reason is not None and (not isinstance(reason, str) or
+                        case.analyzer_status != "failed" and (case.analyzer_status != "passed" or not reason.strip())):
+                    raise RequestError("Gerätestatus und Ausschlussgrund prüfen.")
                 try:
                     self.results.validate_report_run(case.report_id, case.run_id, self.initials, comment,
                         expected_selection_token=case.selection_token, store_path=case.store_path, request_id=self.ticket,
-                        require_verified_pdf=True)
+                        require_verified_pdf=True, **({"failure_reason": reason} if reason is not None else {}))
                 except PdfPreviewError as exc:
                     self.ticket = ""
                     raise RequestError("Original-PDF nicht nachweisbar. Bitte Quelle prüfen und aktualisieren.") from exc

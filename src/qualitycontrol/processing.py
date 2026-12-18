@@ -21,7 +21,9 @@ def _head(conn, test):
                            (test,)).fetchone()
         if row:
             return dict(row) | {"exceptions": json.loads(row["exceptions"])}
-    return dict(test=test, version=0, mode="statistics", exceptions={}, actor="", stamp="")
+    # Catalog test (not the individual report ID) for Anti-ENA ProfilePlus 1 IgG.
+    default = "extract" if test == "(0753)" else "statistics"
+    return dict(test=test, version=0, mode=default, exceptions={}, actor="", stamp="")
 
 
 def processing_policies(spec, tests):
@@ -60,13 +62,15 @@ def import_decisions(spec, bindings, device):
         mode = p["exceptions"].get(device, p["mode"])
         if mode not in MODES:
             raise QCConfigurationError("Unbekannter Verarbeitungsmodus.")
-        if p["version"]:
+        if p["version"] or mode != "statistics":
             result[key] = dict(test=test, mode=mode, version=p["version"], actor=p["actor"])
     return result
 
 
 def eligible_for_statistics(row):
     # This is the original import decision, never the current switch or a later revision.
+    if row.get("failure_review"):
+        return False
     return (row.get("source_provenance") or {}).get("processing", {}).get("mode", "statistics") == "statistics"
 
 

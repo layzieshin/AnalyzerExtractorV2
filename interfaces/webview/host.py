@@ -117,7 +117,7 @@ def main(on_loaded=None, *, probe=False):
                 if action in {"import", "findReport", "findSource", "choosePath", "rulePdf", "ruleDiscover",
                               "ruleSecondaryPdf", "archiveAssign", "qcExport"}:
                     kind = data.get("args", {}).get("key") if action == "choosePath" else "pdf"
-                    folder = kind in {"watch_input_path", "watch_backup_path"}
+                    folder = kind in {"watch_input_path", "watch_backup_path", "year_path"}
                     picker = FolderBrowserDialog() if folder else (SaveFileDialog() if action == "qcExport" else OpenFileDialog())
                     try:
                         if action == "qcExport":

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 import os
-import re
+from src.contentsplitter.api import analyzer_status
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
@@ -30,9 +30,13 @@ def _record_positive_blocks(job_id, blocks, hashes):
         return
     for key, block in blocks.items():
         # A first positive extraction alone is not proof: inspect every status in that block.
-        markers = list(re.finditer(r"\bValidationskriterien\b", block, re.I))
-        if markers and all(re.match(r"\s+(?:erfüllt|erfuellt)\b", block[m.end():]) for m in markers):
+        if analyzer_status(block) == "passed":
             session[1].add(hashes[key])
+
+
+def missing_sections(steps):
+    # Rule activation never backfills a past job. Its own receipt is authoritative.
+    return tuple(key for step in steps if step.get("step") == "unknown_sections" for key in step["keys"])
 
 
 def _path(value):
@@ -136,6 +140,9 @@ def verify_completed_job(project_root, job_id, *, expected_sha256, expected_pdf_
         if skipped:
             result.update(skipped=skipped, fully_skipped=not writes, kind="section_receipt")
         if include_outputs:
+            missing = missing_sections(state.get("steps", []))
+            if missing:
+                result["missing_sections"] = missing
             session = _session.get()
             positive = session[1] if session and session[0] == job_id else ()
             result["fresh_positive_ids"] = [out["run_id"] for write, out in outputs

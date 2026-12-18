@@ -194,6 +194,7 @@ class JobController:
             from src.ruleresolver.api import resolve_ruleset
             from src.contentsplitter.api import AssayDescriptor, split_assay_sections
             from src.extractor.api import extract_record
+            from src.contentsplitter.api import analyzer_status
             from src.dbwriter.api import write_record_sqlite
 
             # Parse exactly the bytes identified by this job. The live path may
@@ -221,11 +222,6 @@ class JobController:
             state["steps"].append({"step": "normalizer", "lines": len(norm_lines)})
             self._save_state(state_path, state)
 
-            if self._reject_invalid_runs() and "validationskriterien nicht erfüllt" in norm_text.lower():
-                state["status"] = "FAILED"
-                state["error"] = "validation_failed"
-                self._save_state(state_path, state)
-                return self._result("FAILED", job_id, str(pdf), {"error": "validation_failed"})
 
             # DEBUG DUMP: normalized text (full)
             normalized_dump = jobs_dir / f"{job_id}_normalized.txt"
@@ -270,6 +266,10 @@ class JobController:
                 self._save_state(state_path, state)
                 return self._result("FAILED", job_id, str(pdf), {"error": error, "identity_case_ids": case_ids})
 
+            if len(sections) > len(assay_keys):
+                selected = {canonical_assay_key(k) for k in assay_keys}
+                state["steps"].append({"step": "unknown_sections", "store_path": str(Path(sqlite_target).resolve()),
+                                       "keys": [s.assay_key for s in sections if s.assay_key not in selected]})
             if not assay_keys:
                 state["status"] = "FAILED"
                 state["error"] = "no_assay_detected"
@@ -336,10 +336,12 @@ class JobController:
             self._save_state(state_path, state)
 
             # EXTRACT all assays before any sink write.
+            statuses = {key: analyzer_status(block) for key, block in blocks.items()}
             extracted: List[Dict[str, Any]] = []
             for k in assay_keys:
                 ruleset = assay_rulesets[k]
-                rec = extract_record(blocks[k], ruleset, device_id=effective_device_id)
+                rec = extract_record(blocks[k], ruleset, device_id=effective_device_id,
+                    **({"failure_review": True} if statuses[k] == "failed" else {}))
                 extracted.append({"assay_key": k, "ruleset": ruleset, "record": rec})
 
             writes: List[Dict[str, Any]] = []
@@ -353,6 +355,9 @@ class JobController:
                     block_hashes[k], effective_device_id, selected_sections[k],
                 )
                 source_provenance["project_root"] = str(root.resolve())
+                source_provenance["analyzer_status"] = statuses[k]
+                if statuses[k] == "failed":
+                    source_provenance["failure_gaps"] = [key for key, value in rec.data.items() if value is None]
                 if k in decisions:
                     source_provenance["processing"] = decisions[k]
                 item["source_provenance"] = source_provenance
@@ -726,9 +731,6 @@ class JobController:
         except ValueError:
             return 900.0
 
-    def _reject_invalid_runs(self) -> bool:
-        raw = os.getenv("ARE_REJECT_INVALID_RUNS", "1").strip().lower()
-        return raw not in {"0", "false", "no"}
 
     @staticmethod
     def _missing_required_fields(ruleset: Any, data: Dict[str, Any]) -> List[str]:
@@ -826,7 +828,7 @@ class JobController:
         evidence_error = str(state.get("error") or "")
         source_store = str((state.get("output_plan") or {}).get("sqlite_path") or "")
         if not source_store:
-            source_store = next((str(step.get("store_path") or "") for step in steps if step.get("step") == "assay_identity_changes"), "")
+            source_store = next((str(step.get("store_path") or "") for step in steps if step.get("step") in {"assay_identity_changes", "unknown_sections"}), "")
         return JobEvidence(
             job_id=str(state.get("job_id") or safe_job_id),
             pdf_path=str(state.get("pdf_path") or ""),

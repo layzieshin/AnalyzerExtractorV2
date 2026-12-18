@@ -22,9 +22,10 @@ def _validation(record):
 
 
 class Workspace:
-    tools = {"qcList","qcShow","qcSave","qcClose","qcReopen","qcExport",
+    year_actions = {"yearStart", "yearPoll", "yearNext"}
+    tools = {"qcList","qcShow","qcSave","qcClose","qcReopen","qcExport","qcPreview",
              "archiveStart","archivePreview","archiveCommit","archiveRecover","archiveAssign","archiveExcept",
-             "diagnoses","diagnosis","diagnosisRetry","diagnosisDraft"}
+             "diagnoses","diagnosis","diagnosisRetry","diagnosisDraft","diagnosisTest","diagnosisCopy"}
     actions = {"overview", "skippedImports", "import", "watch", "settings", "choosePath", "saveSettings", "saveAuto", "saveProfile", "saveProcessing",
                "saveInventory", "migrate", "report", "openReport", "findReport", "output", "changes",
                "openSource", "findSource", "assign", "testShared", "linkShared", "retry", "duplicates", "duplicate", "discard"}
@@ -42,12 +43,19 @@ class Workspace:
         self.store = ""
         self.studio = None
         self.statistics = self.archive = self.diagnostics = None
+        self.year_scan = self.year_ticket = self.year_batch = None
 
     def author(self, action, args, selection):
         from .authoring import Studio
         self._bind()
         if self.studio is None:
             self.studio = Studio(self.s.rules)
+        if action == "ruleDiagnosis":
+            target = self.diagnostics and self.diagnostics.editor
+            if not target or target[0] != args.get("id"):
+                raise RequestError("Bitte Entwurf in der RuleSuite öffnen.")
+            self.diagnostics.editor = None
+            return self.studio.open(target[1],target[2],"Kopie aus Diagnose · Felder prüfen und zweite PDF verwenden.")
         if action == "ruleIdentity":
             case = self.cases.get(args.get("id"))
             if not case or not case.draft_path:
@@ -81,7 +89,7 @@ class Workspace:
         selected = config.device_id or device.default_device_id
         valid = next((d for d in device.devices if d.device_id==selected and d.active and not d.incomplete),None)
         return {
-            "automatic": settings.automatic_rule().enabled, "watch":config.watch_enabled,
+            "automatic": settings.automatic_rule().enabled, "watch":config.watch_enabled, "yearPath":config.year_path,
             "interval":settings.get_watch_timing().scan_interval_s, "watchPath":config.watch_input_path,
             "device":valid.display_name if valid else selected, "deviceReady":bool(valid),
             "ready":ready, "changes":self.s.rules.get_identity_case_count(store_path=self.store),
@@ -119,7 +127,9 @@ class Workspace:
                 rows.append({"target":key,"name":run.assay_name or group.assay_display_label,
                              "device":run.device_id,"lot":run.lot_id,"revision":run.revision_id,
                              "withoutStatistics":run.without_statistics,"pending":run.reanalysis_pending,"conflict":run.validation_ambiguous,
-                             "validation":_validation(run.current_validation),
+                             "validation":_validation(run.current_validation),"failure":(
+                                 {**run.failure_review, "seen_at": _time(run.failure_review["seen_at"])}
+                                 if run.failure_review else None),
                              "history":[_validation(x) for x in run.validation_history],
                              "fields":[{"key":f.field_key,"value":f.value} for f in run.fields]})
         return {"file":detail.file_name,"id":args["id"],"runs":rows,"available":detail.path_available}
@@ -155,7 +165,7 @@ class Workspace:
         if (not self.settings_ticket or self.settings_ticket!=args.get("ticket")
                 or self.config!=settings.load() or self.rule!=settings.automatic_rule()):
             raise RequestError("Einstellungen geändert. Bitte neu laden.")
-        paths=("sqlite_path","watch_input_path","watch_backup_path")
+        paths=("sqlite_path","watch_input_path","watch_backup_path","year_path")
         if action=="choosePath":
             if args["key"] not in paths:
                 raise RequestError("Unzulässiges Ziel.")
@@ -170,6 +180,7 @@ class Workspace:
             settings.save(self.config,automatic_rule=rule)
         elif action=="saveSettings":
             data=args["config"]
+            data.setdefault("year_path", self.config.year_path)
             for key in paths:
                 if data[key] not in {getattr(self.config,key),self.paths.get(key,"")} and data[key]!="":
                     raise RequestError("Pfade bitte über die Dateiauswahl auswählen.")
@@ -256,8 +267,51 @@ class Workspace:
         return [{"id":k,"name":c.assay_name,"device":c.device_id,"date":_time(c.detected_at)}
                 for k,c in self.duplicates.items()]
 
+    def _year(self, action, args):
+        if action == "yearStart":
+            from concurrent.futures import ThreadPoolExecutor
+            if self.year_scan and not self.year_scan.done():
+                return dict(ticket=self.year_ticket, pending=True)
+            self.year_batch = None
+            self.year_ticket = uuid4().hex
+            pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ARE-Jahresquelle")
+            self.year_scan = pool.submit(self.s.year_proposal, verify_files=args.get("verifyFiles") is True)
+            pool.shutdown(wait=False)
+            return dict(ticket=self.year_ticket, pending=True)
+        if not self.year_ticket or args.get("ticket") != self.year_ticket or not self.active():
+            raise RequestError("Jahresauswahl abgelaufen.")
+        if action == "yearPoll" and self.year_scan:
+            if not self.year_scan.done():
+                return dict(ticket=self.year_ticket, pending=True)
+            try:
+                batch = self.year_scan.result()
+            except (OSError, ValueError, RuntimeError) as exc:
+                raise RequestError(f"Prüfung nicht möglich: {exc}") from exc
+            if batch.settings != self.s.settings.load():
+                raise RequestError("Einstellungen geändert.")
+            self.year_batch = batch
+            restored = batch.restore(self.initials)
+            return dict(ticket=self.year_ticket, rows=batch.rows, problems=batch.problems, restored=restored,
+                        allowed=batch.rule.enabled, rule=f"{batch.rule.field} = {batch.rule.expected}")
+        if action == "yearNext" and self.year_batch:
+            try:
+                if "begin" in args:
+                    self.year_batch.begin(args["begin"], args["automatic"])
+                if args["key"] not in self.year_batch.remaining:
+                    raise RequestError("Datei nicht ausgewählt. Bitte neu prüfen.")
+                return self.year_batch.process_selected(args["key"], self.initials, automatic=args["automatic"],
+                                               active=self.active)
+            except (OSError, ValueError, RuntimeError) as exc:
+                if (not self.active() or self.year_batch.settings != self.s.settings.load()
+                        or self.year_batch.rule != self.s.settings.automatic_rule()):
+                    raise RequestError("Importkontext geändert.") from exc
+                return dict(status="problem", automatic=0, note=str(exc))
+        raise RequestError("Jahresquelle neu prüfen.")
+
     def handle(self,action,args,selection):
         self._bind()
+        if action in self.year_actions:
+            return self._year(action,args)
         if action in self.tools:
             if action.startswith("qc"):
                 from .statistics import Statistics
