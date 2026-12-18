@@ -103,6 +103,8 @@ def _state(sqlite_path: str, run_id: int, expected_token: str, project_root: str
     eligibility = processing_eligibility_error(project_root or source_root, state["job_id"], require_evidence=bool(source_root))
     if eligibility:
         raise ResultRevisionConflictError(eligibility)
+    if state.get("failure_review"):
+        raise ResultRevisionConflictError("Der Fehlversuch wurde bereits als gesehen bestätigt.")
     if list_run_validations_readonly(spec, [run_id]).latest(run_id) is not None:
         raise ResultRevisionConflictError("Die Messung ist bereits validiert und darf nicht erneut analysiert werden.")
     return state

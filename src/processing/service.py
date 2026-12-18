@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import os
 import socket
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable
 
 from src.jobcontroller.api import get_job_evidence, submit, verify_completed_job
 from src.jobqueue.api import (
-    claim_next_job,
+    claim_next_job, get_job, year_source_label,
     enqueue_pdf_job,
     list_jobs,
     mark_job_done,
@@ -57,6 +58,7 @@ def _as_processing_job(job: object) -> ProcessingJob:
         worker_id=job.worker_id,
         attempts=job.attempts,
         last_error=job.last_error,
+        newly_created=getattr(job, "newly_created", False),
     )
 
 
@@ -113,6 +115,21 @@ def process_next_pending(
         "claim_lock_ttl_s": config.queue_claim_lock_ttl_s,
         "max_attempts": config.queue_max_attempts,
     }
+    if job_id is not None:
+        selected = get_job(root, job_id)
+        if selected and selected.source.startswith("year:"):
+            from src.runtime.api import resolve_device_id
+            device = resolve_device_id(str(root), config.device_id,
+                                       store_spec={"driver": "sqlite", "path": config.sqlite_path})
+            if (not config.year_path or not config.sqlite_path
+                    or selected.source != year_source_label(config.sqlite_path, device, config.year_path)):
+                return ProcessingResult(False, job_id=job_id, pdf_path=selected.pdf_path, queue_status="FAILED",
+                    message="Jahresimport: Ursprüngliches Gerät, Datenbank und Jahresordner auswählen.")
+            # Pin the resolved device through claim and submit, even when the setting was "default".
+            config = replace(config, device_id=device)
+            queue_kwargs["expected_source"] = selected.source
+            if retry_failed and expected_sha256 is None:
+                expected_sha256 = selected.content_sha256
     if job_id is not None and expected_sha256 is not None:
         evidence = get_job_evidence(root, job_id, expected_pdf_sha256=expected_sha256,
                                     expected_pdf_path=expected_pdf_path, include_context=False)

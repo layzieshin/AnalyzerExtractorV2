@@ -235,6 +235,30 @@ class RuleSuiteController:
         index_path = rules_dir / "index.json"
         return ruleresolver_validate_rules_integrity(str(rules_dir), str(index_path))
 
+    def test_candidate_template(self, job, candidate, template, queued, pdf, *, confirmation=None):
+        from src.rulesuite.api import trial_template
+        root = self._project_root
+        config = self._authoring_settings()
+        store = str(Path(config.sqlite_path).resolve())
+        evidence = get_job_evidence(root, job.job_id, include_context=False)
+        if (not queued or not evidence or not evidence.state_available
+                or queued.status != job.queue_status or queued.status != evidence.status
+                or queued.status not in {"DONE", "FAILED"} or not queued.content_sha256
+                or (evidence.store_path and Path(evidence.store_path).resolve() != Path(store))
+                or (config.device_id and evidence.device_id != config.device_id)):
+            raise RuleSuiteError("Auftrag, Datenbank oder Gerät geändert.")
+        key = canonical_assay_key(candidate.assay_key)
+        text = self.get_assay_text(str(pdf), key, candidate.assay_name_hint or key)
+        header = text.get("assay_header") or {}
+        name = header.get("assay_name")
+        if (not text.get("assay_block") or text.get("identity") or not name
+                or header.get("assay_key") != key or text["source_sha256"] != queued.content_sha256):
+            raise RuleSuiteError("Original oder Abschnitt nicht eindeutig.")
+        proof = [job.job_id, store, evidence.device_id, queued.content_sha256]
+        out = trial_template(str(root), template.assay_key, (key, name, text["assay_block"]),
+                             store=store, proof=proof, confirmation=confirmation)
+        return {**out, "test_pdf": str(pdf)}
+
     def load_draft(self, draft_path: str) -> dict[str, Any]:
         return load_draft(draft_path)
 

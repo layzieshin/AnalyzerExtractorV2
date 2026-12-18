@@ -4,7 +4,7 @@ import {createInterface} from 'node:readline'
 import {resolve} from 'node:path'
 import {pathToFileURL} from 'node:url'
 
-for (const [name,width,height,scale] of [['Operations-800',800,600,1],['Operations-125',1093,614,1.25],['Operations-wide',1920,1080,1],['Studio-800',800,600,1],['Studio-125',1093,614,1.25],['Studio-wide',1920,1080,1],['800',800,600,1],['Desktop-800',800,600,1],['Desktop-wide',1920,1080,1],['Desktop-125',1093,614,1.25],['wide',1920,1080,1],['125',1093,614,1.25]]) {
+for (const [name,width,height,scale] of [['Failure-800',800,600,1],['Operations-800',800,600,1],['Operations-125',1093,614,1.25],['Operations-wide',1920,1080,1],['Studio-800',800,600,1],['Studio-125',1093,614,1.25],['Studio-wide',1920,1080,1],['800',800,600,1],['Desktop-800',800,600,1],['Desktop-wide',1920,1080,1],['Desktop-125',1093,614,1.25],['wide',1920,1080,1],['125',1093,614,1.25]]) {
   test(name+' · real SQLite, parser and isolated rendering',async({browser}, info)=>{
     if(name.startsWith('Operations'))test.setTimeout(240000)
     const operationTimeout=15000
@@ -14,7 +14,7 @@ for (const [name,width,height,scale] of [['Operations-800',800,600,1],['Operatio
     const errors=[]
     page.on('pageerror',err=>{errors.push(err.message);console.error(err)})
     page.on('console',msg=>{if(msg.type()==='error') console.error(msg.text())})
-    const worker=spawn(process.env.ARE_TEST_PYTHON||'python',['-B','tests/webview_fixture.py',...(name.startsWith('Operations')?['--desktop','--operations']:/^(Desktop|Studio)/.test(name)?['--desktop']:[])],{
+    const worker=spawn(process.env.ARE_TEST_PYTHON||'python',['-B','tests/webview_fixture.py',...(name.startsWith('Failure')?['--failure']:name.startsWith('Operations')?['--desktop','--operations']:/^(Desktop|Studio)/.test(name)?['--desktop']:[])],{
       cwd:resolve('..'),stdio:['pipe','pipe','inherit'],env:{...process.env,PYTHONUTF8:'1'}
     })
     const pending=new Map()
@@ -59,6 +59,23 @@ for (const [name,width,height,scale] of [['Operations-800',800,600,1],['Operatio
       await expect(page.locator('.login-state')).toContainText('Aus')
       await page.locator('.login input').fill('QA')
       await page.keyboard.press('Enter')
+      if(name.startsWith('Failure')){
+        await expect(page.locator('.cases button')).toHaveCount(1)
+        await expect(page.locator('.panels')).toContainText('Analyse muss wiederholt werden')
+        await page.getByRole('searchbox').fill('Wiederholung nötig')
+        await expect(page.locator('.cases button')).toHaveCount(1)
+        await page.getByRole('searchbox').blur()
+        await idle()
+        for(let i=0;i<8&&await footer.count();i++){
+          await fit()
+          await page.keyboard.press('Enter')
+          await idle()
+        }
+        await expect(page.locator('.notice')).toContainText('Gesehen – Analysenlauf fehlgeschlagen')
+        await expect(page.locator('.notice')).not.toContainText('validiert')
+        expect(errors).toEqual([])
+        return
+      }
       if(name.startsWith('Operations')){
         await checkOperations(page,info)
         expect(errors).toEqual([])
@@ -191,15 +208,17 @@ async function checkOperations(page,info) {
   await expect(dots).toHaveCount(10)
   const manufacturer=page.getByLabel('Herstellergrenzen anzeigen')
   const sd=page.getByLabel('SD-Grenzen anzeigen')
-  const layers=page.locator('.qcLine text')
+  const layers=page.locator('.qcLine')
   await expect(manufacturer).toBeChecked()
   await expect(sd).toBeChecked()
   await expect(layers).toHaveCount(9)
-  await page.locator('.chart svg').scrollIntoViewIfNeeded()
+  await page.locator('.qcPlot>svg').scrollIntoViewIfNeeded()
   const boxes=await layers.evaluateAll(nodes=>nodes.map(node=>node.getBoundingClientRect().toJSON()))
   for(const [i,box] of boxes.entries()){
     expect(box.height).toBeGreaterThan(11)
-    if(i)expect(box.y).toBeGreaterThanOrEqual(boxes[i-1].bottom-1)
+    for(const prev of boxes.slice(0,i)){
+      expect(box.y>=prev.bottom-1||box.x>=prev.right-1).toBeTruthy()
+    }
   }
   await shot('chart')
   await sd.uncheck()
@@ -211,8 +230,9 @@ async function checkOperations(page,info) {
   await manufacturer.check()
   await dots.first().click()
   await expect(page.locator('.pointInfo')).toContainText('106')
-  await click('Vergrößern')
-  await click('Zurücksetzen')
+  await expect(button('Zurücksetzen')).toHaveCount(0)
+  const positions=await dots.evaluateAll(nodes=>nodes.map(node=>Number(node.getAttribute('cx'))))
+  for(let i=2;i<positions.length;i++)expect(positions[i]-positions[i-1]).toBeCloseTo(positions[1]-positions[0])
   await click('NCQ1')
   await expect(layers).toHaveCount(3)
   await expect(button('SD-Referenz einrichten …')).toBeVisible()
@@ -230,6 +250,15 @@ async function checkOperations(page,info) {
   await expect(page.getByLabel('Einheit',{exact:true})).toHaveValue('')
   await page.getByRole('combobox',{name:'Assay',exact:true}).selectOption({label:'Anti-PR3-hn-hr IgG'})
   await expect(page.getByRole('combobox',{name:'IST',exact:true}).first()).toHaveValue('PCQ1_IST')
+  const assist=page.getByRole('button',{name:'Hilfe: 1_2s',exact:true})
+  const warn=page.getByRole('checkbox',{name:'1_2s',exact:true})
+  await assist.focus()
+  await expect(page.getByRole('tooltip')).toContainText('Warnung')
+  await assist.press('Escape')
+  await expect(page.getByRole('tooltip')).toHaveCount(0)
+  await assist.click()
+  await expect(warn).toBeChecked()
+  await assist.press('Escape')
   await shot('template')
   await click('← Alle Prüfprofile')
   await click('Verarbeitung in der RuleSuite →')
@@ -248,6 +277,19 @@ async function checkOperations(page,info) {
   await click('Einrichten …')
   await click('Charge speichern')
   await click('Abschluss & PDF')
+  await click('Druckvorschau')
+  const preview=page.getByRole('dialog',{name:'Druckvorschau'})
+  await expect(preview.getByRole('img',{name:'Original · Seite 1'})).toBeVisible({timeout:30000})
+  await expect(preview).toContainText('Noch nicht abgeschlossen')
+  await click('Weiter')
+  await expect(preview.getByRole('img',{name:'Original · Seite 2'})).toBeVisible({timeout:30000})
+  await click('Ganze Seite')
+  await shot('print-preview')
+  await click('Druckkopie · aktuelle Auswahl')
+  await expect(preview.getByRole('img',{name:'Druckkopie · Seite 1'})).toBeVisible({timeout:30000})
+  await page.keyboard.press('Escape')
+  await expect(preview).toHaveCount(0)
+  await expect(button('Druckvorschau')).toBeFocused()
   await click('Charge abschließen …')
   await expect(page.getByLabel('Folgecharge')).toHaveCount(0)
   await shot('close')

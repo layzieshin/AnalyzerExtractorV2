@@ -40,6 +40,7 @@ class DesktopSettings:
     device_id: str | None = None
     operator_initials: str = ""
     archive_mode: str = "immediate"
+    year_path: str = ""
 
     def __init__(
         self,
@@ -54,6 +55,7 @@ class DesktopSettings:
         watch_recursive: bool = False,
         operator_initials: str = "",
         archive_mode: str = "immediate",
+        year_path: str = "",
     ) -> None:
         resolved_input = _resolve_watch_input_path(watch_dir, watch_input_path)
         if not isinstance(operator_initials, str):
@@ -69,6 +71,7 @@ class DesktopSettings:
         if archive_mode not in {"immediate", "monthly"}:
             raise ValueError("invalid_archive_mode")
         object.__setattr__(self, "archive_mode", archive_mode)
+        object.__setattr__(self, "year_path", year_path)
 
     @property
     def watch_dir(self) -> str:
@@ -266,6 +269,7 @@ class JobDiagnosisItem:
     context_truncated: bool = False
     context_available: bool = False
     retry_kind: str = "full_processing"
+    missing_sections: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -294,6 +298,7 @@ class ReportRunOccurrence:
     missing_fields: tuple[str, ...] = ()
     assay_name: str = ""
     without_statistics: bool = False
+    failure_review: dict | None = None
 
 
 @dataclass(frozen=True)
@@ -385,6 +390,8 @@ class ValidationQueueItem:
     current_validation: RunValidationItem | None = None
     validation_history: tuple[RunValidationItem, ...] = ()
     activation_blocked_reason: str = ""
+    analyzer_status: str = ""
+    failure_review: dict | None = None
 
 
 @dataclass(frozen=True)

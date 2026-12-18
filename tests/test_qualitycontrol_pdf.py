@@ -451,14 +451,14 @@ def test_real_pdf_explains_incompatible_sd_origin_while_qmma_remains_available(t
     assert "arev2-qc-analysis-v2" in readable and "Mitte: 91" not in readable
 
 
-def test_real_pdf_axis_uses_visible_bounds_right_alignment_and_handles_date_edge_and_empty(tmp_path: Path):
+def test_real_pdf_axis_uses_observation_dates_right_alignment_and_handles_date_edge_and_empty(tmp_path: Path):
     cases = [
         ("visible", ["2026-01-01T00:00:00", "2026-01-02T00:00:00"],
-         ("2025-12-31", "2026-01-02"), False),
+         ("2026-01-01", "2026-01-02"), False),
         ("explicit-time", ["2026-01-01T00:00:00", "2026-01-02T00:00:00"],
-         ("2025-12-31 22:48", "2026-01-02 01:12"), True),
+         ("2026-01-01 00:00", "2026-01-02 00:00"), True),
         ("date-edge", ["0001-01-01T00:00:00", "0001-01-02T00:00:00"],
-         ("Datum nicht darstellbar", "0001-01-02"), False),
+         ("0001-01-01", "0001-01-02"), False),
         ("empty", [], (), False),
     ]
     for name, dates, labels, show_time in cases:
@@ -508,7 +508,8 @@ def test_real_pdf_preserves_frozen_raw_date_time_counterparts_without_interpreta
         report = render_analysis_pdf(analysis)
         path, geometry = tmp_path / f"{name}.pdf", tmp_path / f"{name}.geometry.json"
         path.write_bytes(report.pdf_bytes)
-        extract_text(path, geometry_destination=geometry)
+        text = extract_text(path, geometry_destination=geometry)
+        assert "Offene Messungen" in text and "Validierte Kit-Chargen-Auswertung" not in text
         spans = json.loads(geometry.read_text(encoding="utf-8"))
         starts = sorted((span for span in spans if abs(span["bbox"][0] - 39) < 0.5
                          and span["text"] in {str(40 + number) for number in range(1, 9)}),

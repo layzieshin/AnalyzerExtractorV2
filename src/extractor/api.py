@@ -3,7 +3,18 @@ from __future__ import annotations
 from src.ruleresolver.api import RuleSet
 from .extractor import ExtractionError, Extractor, AssayRecord
 
-__all__ = ["AssayRecord", "ExtractionError", "extract_record", "capture_spans"]
+__all__ = ["AssayRecord", "ExtractionError", "extract_record", "capture_spans", "inspect_fields"]
+
+
+def inspect_fields(text: str, extract_rules: dict) -> list[dict]:
+    """Collect ambiguity alongside the unchanged productive search and offsets."""
+    fields = []
+    try:
+        Extractor()._extract_fields(text, extract_rules, inspection=fields)
+    except ExtractionError as exc:
+        if not exc.missing_fields:
+            raise
+    return fields
 
 
 def capture_spans(text: str, extract_rules: dict, payload: dict) -> dict[str, tuple[int, int]]:
@@ -20,7 +31,7 @@ def capture_spans(text: str, extract_rules: dict, payload: dict) -> dict[str, tu
     return {key: (start, end) for key, (start, end) in spans.items()
             if text[start:end] == payload.get(key)}
 
-def extract_record(assay_text: str, ruleset: RuleSet, device_id: str = "DEFAULT_DEVICE") -> AssayRecord:
+def extract_record(assay_text: str, ruleset: RuleSet, device_id: str = "DEFAULT_DEVICE", *, failure_review=False) -> AssayRecord:
     """Public API (Extractor)
 
     Contract:
@@ -28,4 +39,4 @@ def extract_record(assay_text: str, ruleset: RuleSet, device_id: str = "DEFAULT_
     - Must produce lot_id and dedupe_key.
     - Default Dedupe V2: device_id|PLATTE|DATUM|ZEIT|TEST.
     """
-    return Extractor().extract_record(assay_text, ruleset, device_id=device_id)
+    return Extractor().extract_record(assay_text, ruleset, device_id=device_id, failure_review=failure_review)

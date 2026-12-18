@@ -8,7 +8,7 @@ import pytest
 from src.application.api import DesktopSettings, ExtractionController, ResultsController
 
 
-def _flow(root, *, validate=True, combined=True, header_aliases=False, modes=None):
+def _flow(root, *, validate=True, combined=True, header_aliases=False, modes=None, failed=False):
     incoming = root / "Result"
     incoming.mkdir()
     rules = root / "rules"
@@ -34,7 +34,7 @@ def _flow(root, *, validate=True, combined=True, header_aliases=False, modes=Non
         rows.append({"assay_key": f"({key})", "ruleset_file": filename})
     (rules / "index.json").write_text(json.dumps({"version": "1.0", "assays": rows}), encoding="utf-8")
     def block(letter, key):
-        return "\n".join((f"Assay {letter}", "Plattenname: 20261125_Plate Zeit: 12:34:56",
+        return "\n".join((f"Assay {letter}" + (" Validationskriterien nicht erfüllt" if failed and letter == "C" else ""), "Plattenname: 20261125_Plate Zeit: 12:34:56",
             "Anwender: TEST Datum: 25.11.2026", rf"Test: C:\Assays\Assay {letter}.asy ({key})", "Lot: SYNTHETIC", f"Value: {letter}.5"))
     batches = [("unrelated filename.pdf", block("A", "1111")), ("another.pdf", block("B", "2222"))]
     if combined:

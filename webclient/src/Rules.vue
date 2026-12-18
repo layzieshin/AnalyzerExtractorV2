@@ -7,7 +7,7 @@ import AssayProcessing from './AssayProcessing.vue'
 import RuleDialog from './RuleDialog.vue'
 import RuleEditor from './RuleEditor.vue'
 import './rules.css'
-const props=defineProps<{request:Request;identity:string;processing?:boolean}>()
+const props=defineProps<{request:Request;identity:string;diagnosis?:string;processing?:boolean}>()
 const emit=defineEmits<{back:[];update:[];profiles:[]}>()
 const processingOpen=ref(props.processing)
 const {run,busy,error,message}=useTask()
@@ -87,7 +87,8 @@ function close(activated:boolean){
 }
 onMounted(()=>run(async()=>{
   await list()
-  if(props.identity)editing.value=await props.request('ruleIdentity',{id:props.identity})
+  if(props.diagnosis)editing.value=await props.request('ruleDiagnosis',{id:props.diagnosis})
+  else if(props.identity)editing.value=await props.request('ruleIdentity',{id:props.identity})
 }))
 </script>
 <template>

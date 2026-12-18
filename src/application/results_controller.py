@@ -22,7 +22,7 @@ from src.ingestion.api import (
     PathResolution, get_import_record, hash_stable_pdf, list_import_records, new_current_path_resolver,
     resolve_current_path,
 )
-from src.jobcontroller.api import get_job_evidence, reanalyze_run
+from src.jobcontroller.api import device_status, get_job_evidence, reanalyze_run
 from src.jobqueue.api import list_jobs
 from src.qualitycontrol.api import (
     eligible_for_statistics, qc_population_index, MutationContext, QCAnalysis, QualityControlError, analyze_lot, close_lot, configure_lot, export_report_evidence,
@@ -54,7 +54,7 @@ from src.resultvalidation.api import (
     correct_validation,
     list_run_validations_readonly,
     ValidationStateConflictError,
-    validate_run,
+    validate_run, acknowledge_failure,
 )
 
 from .desktop_actions import PathOpener, open_path
@@ -191,6 +191,7 @@ class ResultsController:
         self._project_root = Path(project_root).resolve()
         self._settings_provider = settings_provider
         self._path_opener = path_opener
+        self._qc_previews: WeakKeyDictionary[object, dict] = WeakKeyDictionary()
         self._review_pages: WeakKeyDictionary[object, OrderedDict[tuple, ReportPdfPage]] = WeakKeyDictionary()
 
     @property
@@ -418,8 +419,65 @@ class ResultsController:
         except QualityControlError as exc:
             raise QualityControlApplicationError(str(exc)) from exc
 
+    def _checked_qc_analysis(self, detail, displayed):
+        expected = self.get_qc_analysis(detail)
+        if (not displayed or expected.case != displayed.case or expected.model_sha256 != displayed.model_sha256
+                or expected.model_json != displayed.model_json or expected.evidence_lot_version_id is not None):
+            raise QualityControlApplicationError("Die angezeigte Auswertung ist veraltet. Bitte neu laden.")
+        return QCAnalysis(expected.model_json, expected.model_sha256)
+
+    def preview_qc_report(self, detail, displayed, *, scope, page_index=0, evidence_id=None,
+                          print_copy=False, manufacturer=True, sd=True, explain=False):
+        """One native selection, one original and at most one variant. No client PDF paths or bytes."""
+        if (any(type(flag) is not bool for flag in (print_copy, manufacturer, sd, explain))
+                or type(page_index) is not int or page_index < 0):
+            raise QualityControlApplicationError("Bitte Seite und Druckoptionen prüfen.")
+        case = detail.case
+        try:
+            spec = self._qc_case_store(case)
+            if evidence_id is not None:
+                saved = self._qc_evidence(case, evidence_id, spec)
+                analysis = QCAnalysis.freeze(saved["model"])
+                raw, digest = saved["pdf_bytes"], saved["pdf_sha256"]
+            else:
+                if case.state != "open" or not detail.source_manifest["included"]:
+                    raise QualityControlApplicationError("Bitte zuerst die Charge einrichten und Werte prüfen.")
+                analysis = self._checked_qc_analysis(detail, displayed)
+            cache = self._qc_previews.setdefault(scope, {})
+            identity = (case, evidence_id, analysis.model_sha256)
+            if cache.get("identity") != identity:
+                cache.clear()
+                cache["identity"] = identity
+            if evidence_id is None:
+                if "original" not in cache:
+                    cache["original"] = render_analysis_pdf(analysis)
+                report = cache["original"]
+                raw, digest = report.pdf_bytes, report.pdf_sha256
+            if print_copy:
+                options = (manufacturer, sd, explain)
+                if cache.get("options") != options:
+                    cache["copy"] = render_analysis_pdf(analysis, print_copy=True, show_manufacturer=manufacturer,
+                                                         show_sd=sd, include_explanations=explain)
+                    cache["options"] = options
+                raw, digest = cache["copy"].pdf_bytes, cache["copy"].pdf_sha256
+            if hashlib.sha256(raw).hexdigest() != digest:
+                raise QualityControlApplicationError("PDF-Prüfsumme stimmt nicht. Bitte neu laden.")
+            key = (digest, page_index)
+            if cache.get("last") != key:
+                with tempfile.TemporaryDirectory(prefix="arev2-qc-preview-") as directory:
+                    snapshot = Path(directory) / "preview.pdf"
+                    snapshot.write_bytes(raw)
+                    cache["page"] = render_pdf_page(digest, str(snapshot), page_index=page_index, zoom=1.6)
+                cache["last"] = key
+            return cache["page"], digest
+        except (QualityControlError, QualityControlApplicationError) as exc:
+            self._qc_previews.pop(scope, None)
+            raise QualityControlApplicationError(str(exc)) from exc
+        except (PdfPreviewError, OSError) as exc:
+            raise QualityControlApplicationError("Vorschauseite nicht verfügbar. Bitte erneut versuchen.") from exc
+
     def close_qc_lot(self, detail: QCLotDetail, analysis_view: QCAnalysisView, witness: QCLotDetail | None = None, *,
-                     operator_initials: str, request_id: str) -> dict[str, Any]:
+                     operator_initials: str, request_id: str, preview_scope=None) -> dict[str, Any]:
         case = detail.case
         spec = self._qc_case_store(case)
         if case.state != "open" or analysis_view.evidence_lot_version_id is not None or analysis_view.case != case:
@@ -436,13 +494,17 @@ class ResultsController:
                         case.device_id, case.assay_key, case.profile_version_id):
                     raise QualityControlApplicationError("Die Folgecharge gehört zu einem anderen Test oder Gerät.")
                 self._qc_current_lot(witness.case, spec)
-            expected = self.get_qc_analysis(detail)
-            if expected.model_sha256 != analysis_view.model_sha256 or expected.model_json != analysis_view.model_json:
-                raise QualityControlApplicationError("Die angezeigte Auswertung ist veraltet. Bitte neu laden.")
-            analysis = QCAnalysis(analysis_view.model_json, analysis_view.model_sha256)
+            analysis = self._checked_qc_analysis(detail, analysis_view)
             model = analysis.to_dict()
-            # Expensive rendering happens before any QC write transaction.
-            report = render_analysis_pdf(analysis)
+            cache = self._qc_previews.get(preview_scope) if preview_scope is not None else None
+            if cache:
+                report = cache.get("original")
+                if (cache["identity"] != (case, None, analysis.model_sha256) or not report
+                        or report.model_sha256 != analysis.model_sha256 or report.renderer_id != model["renderer_id"]
+                        or hashlib.sha256(report.pdf_bytes).hexdigest() != report.pdf_sha256):
+                    raise QualityControlApplicationError("Die Druckvorschau ist veraltet. Bitte neu laden.")
+            else:
+                report = render_analysis_pdf(analysis)
             self._qc_case_store(case)
             return close_lot(spec, case.lot_key, expected_version_id=case.version_id,
                 expected_source_token=detail.source_manifest["source_token"], witness_kit_lot=witness.case.kit_lot if witness else "",
@@ -770,6 +832,8 @@ class ResultsController:
             device_id=str(row.get("device_id") or ""), created_at=str(row.get("created_at") or ""),
             fields=tuple(ReportFieldValue(str(key), _stringify_value(value))
                          for key, value in sorted(dict(row.get("payload") or {}).items(), key=lambda item: str(item[0]).casefold())),
+            analyzer_status=device_status(row, self._project_root),
+            failure_review=row.get("failure_review"),
             validation_ambiguous=bool(ambiguous), revision_id=int(row.get("revision_id") or 0),
             selection_token=str(row.get("selection_token") or ""), store_path=spec["path"], comparison=_comparison(row),
             reanalysis_history=_reanalysis_history(row), missing_fields=tuple(row.get("missing_fields") or ()),
@@ -801,6 +865,8 @@ class ResultsController:
                 if run_id is None or row.get("payload_parse_error"):
                     continue
                 run_key = int(run_id)
+                if row.get("failure_review") and not row.get("revision_error"):
+                    continue
                 ambiguous = run_key in index.ambiguous_run_ids
                 record = index.latest_by_run_id.get(run_key)
                 if record is not None:
@@ -846,14 +912,15 @@ class ResultsController:
         store_path: str | None = None,
         request_id: str | None = None,
         require_verified_pdf: bool = False,
-    ) -> RunValidationItem:
+        failure_reason: str | None = None,
+    ) -> RunValidationItem | None:
         from contextlib import ExitStack
         from src.ingestion.api import verified_pdf_source
 
         spec = self._capture_store(store_path)
         row = self._require_run_in_report(report_id, run_id, store_spec=spec)
         with ExitStack() as evidence:
-            if require_verified_pdf:
+            if require_verified_pdf or failure_reason is not None:
                 detail = self.get_report_detail(report_id, store_path=spec["path"])
                 if (not detail or detail.path_status in {"ambiguous", "unavailable"}
                         or len(detail.pdf_sha256 or "") != 64 or detail.pdf_sha256 != row.get("pdf_sha256")):
@@ -864,6 +931,10 @@ class ResultsController:
                 except (OSError, RuntimeError, ValueError) as exc:
                     raise PdfPreviewError("Original-PDF fehlt oder wurde geändert.") from exc
             try:
+                if failure_reason is not None:
+                    return acknowledge_failure(spec, int(run_id), operator_initials, reason=failure_reason,
+                        expected_selection_token=expected_selection_token, request_id=request_id,
+                        project_root=str(self._project_root))
                 record = validate_run(spec, int(run_id), operator_initials, comment,
                     expected_selection_token=expected_selection_token, request_id=request_id, project_root=str(self._project_root))
             except ResultValidationError as exc:
@@ -1191,7 +1262,7 @@ def _validation_view(
     validated = 0
     review_required = False
     for row in runs:
-        if row.get("payload_parse_error") or row.get("revision_error") or row.get("pending_revision") or row.get("missing_fields"):
+        if row.get("payload_parse_error") or row.get("revision_error") or row.get("pending_revision") or (row.get("missing_fields") and not row.get("failure_review")):
             review_required = True
         run_id = row.get("id")
         if run_id is None:
@@ -1206,7 +1277,11 @@ def _validation_view(
                 validated += 1
             else:
                 review_required = True
+    seen = sum(bool(row.get("failure_review")) for row in runs)
     coverage = _coverage_status(validated, len(runs))
+    if seen:
+        coverage = ("Gesehen – Analysenlauf fehlgeschlagen" if seen == len(runs)
+                    else f"{validated} validiert · {seen} Fehlversuch(e) gesehen · {len(runs)-seen-validated} offen")
     if review_required or _processing_needs_review(processing_status):
         return coverage, "Prüfung erforderlich"
     return coverage, coverage
@@ -1487,7 +1562,7 @@ def _group_report_assays(
             occurrences.append(
                 ReportRunOccurrence(
                     run_id=run_key,
-                    without_statistics=not eligible_for_statistics(row),
+                    without_statistics=not eligible_for_statistics(row), failure_review=row.get("failure_review"),
                     lot_id=str(row.get("lot_id") or ""),
                     charge=str(row.get("charge") or row.get("lot_id") or ""),
                     device_id=str(row.get("device_id") or ""),

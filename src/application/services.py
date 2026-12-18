@@ -17,6 +17,20 @@ class DesktopAppServices:
     rules: RuleSuiteController
     settings: SettingsController
 
+    def test_candidate_template(self, job, candidate, template, *, confirmation=None):
+        from src.jobqueue.api import get_job
+        from src.ingestion.api import verified_pdf_source
+        root = self.rules.project_root
+        queued = get_job(root, job.job_id)
+        if not queued or queued.status != job.queue_status or not queued.content_sha256:
+            raise ValueError("Auftrag geändert.")
+        with verified_pdf_source(root, job.pdf_path, queued.content_sha256, job_id=job.job_id) as (pdf, _):
+            return self.rules.test_candidate_template(job, candidate, template, queued, pdf, confirmation=confirmation)
+
+    def year_proposal(self, *, verify_files=False):
+        from .year_import import YearProposal
+        return YearProposal(self, verify_files=verify_files)
+
     def import_for_session(self, initials, *, active, paths=None):
         from .session_import import import_for_session
         return import_for_session(self, initials, active=active, paths=paths)

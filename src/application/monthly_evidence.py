@@ -41,18 +41,22 @@ def _origin_context(original):
 
 
 def _validated_row(row, index):
-    if row.get("pending_revision") or row.get("revision_error") or row.get("missing_fields"):
+    if row.get("pending_revision") or row.get("revision_error") or (row.get("missing_fields") and not row.get("failure_review")):
         raise ValueError("Ergebnisrevision ist unvollständig oder noch offen.")
     run_id = int(row["id"])
     if run_id in index.ambiguous_run_ids:
         raise ValueError("Validierungsnachweis ist mehrdeutig.")
     validation = index.latest_by_run_id.get(run_id)
+    if row.get("failure_review"):
+        if validation is not None:
+            raise ValueError("Widersprüchliche Freigabe und Kenntnisnahme.")
+        return "seen:" + row["failure_review"]["request_id"]
     if validation is None:
         raise ValueError("Mindestens ein bekanntes Ergebnis dieser Platte ist nicht validiert.")
     from .results_controller import _validation_matches_row
     if not _validation_matches_row(validation, row):
         raise ValueError("Validierung gehört nicht zur ausgewählten Fassung.")
-    return validation
+    return validation.validation_id
 
 
 def read_archive_evidence(controller, spec, paths, *, pdf_reader=inspect_pdf_archive_identity, context_guard=None):
@@ -117,7 +121,7 @@ def read_archive_evidence(controller, spec, paths, *, pdf_reader=inspect_pdf_arc
                 plate, measured = headers(row["payload"], fallback=proof)
                 proof.update(plate=plate, date=measured)
                 proof["run_ids"].append(int(row["id"]))
-                proof["validations"].append([validation.validation_id, row.get("selection_token", ""), row.get("selected_revision_id", 0)])
+                proof["validations"].append([validation, row.get("selection_token", ""), row.get("selected_revision_id", 0)])
             proof["eligible"] = True
         except Exception as exc:
             if raw_path not in result:
@@ -156,7 +160,7 @@ def read_archive_evidence(controller, spec, paths, *, pdf_reader=inspect_pdf_arc
                 receipt = completions[job]
                 if not receipt["complete"] or receipt.get("duplicate_pending") or int(row["id"]) not in receipt.get("run_ids", ()):
                     raise ValueError("Ein bekannter Import dieser Platte ist noch unvollständig oder ungeklärt.")
-                related.append([int(row["id"]), validation.validation_id, row.get("selection_token", ""), row.get("selected_revision_id", 0)])
+                related.append([int(row["id"]), validation, row.get("selection_token", ""), row.get("selected_revision_id", 0)])
             proof["plate_runs"] = sorted(related)
         except Exception as exc:
             proof.update(eligible=False, reason=str(exc))

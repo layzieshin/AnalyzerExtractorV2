@@ -9,6 +9,7 @@ import Changes from './Changes.vue'
 import Rules from './Rules.vue'
 import Statistics from './Statistics.vue'
 import Diagnostics from './Diagnostics.vue'
+import YearImport from './YearImport.vue'
 import './desktop.css'
 import './operations.css'
 
@@ -22,6 +23,7 @@ const nav=[
 ]
 const tab=ref(props.session.workspace?'home':'review'),busy=ref(false),error=ref('')
 const state=ref<any>(),batch=ref<any[]>([]),target=ref(''),report=ref('')
+const importing=ref(false)
 const request:Request=(a,args={})=>call(a,props.session.token,args)
 async function refresh(){state.value=await request('overview')}
 async function run(fn:()=>Promise<void>){
@@ -49,7 +51,7 @@ async function ingest(method:string){
 let timer=0,stopped=false,scanning=false
 async function watch(){
   if(stopped) return
-  if(state.value?.watch && !busy.value && !props.leaving && !scanning){
+  if(state.value?.watch && !busy.value && !importing.value && !props.leaving && !scanning){
     scanning=true
     try{await ingest('watch')}catch(e){error.value=(e as Error).message}
     finally{scanning=false}
@@ -64,8 +66,8 @@ const badges:Record<string,string>={review:'open',changes:'changes'}
 <template>
   <Workstation v-if="tab==='review'" :session="session" :target="target" :leaving="leaving"
     @home="go('home')" @logout="$emit('logout')"/>
-  <div v-else class="desk">
-    <nav>
+  <div v-show="tab!=='review'" class="desk">
+    <nav v-if="tab!=='review'">
       <strong class="brand"><img src="./analyzer.svg" alt="" width="34" height="34"> Analyzer</strong>
       <button v-for="[key,title,icon] in nav" :key="key" :aria-current="key===tab" :disabled="busy"
         @click="go(key)"><Icon :name="icon"/>{{title}}
@@ -84,13 +86,16 @@ const badges:Record<string,string>={review:'open',changes:'changes'}
         <h1>{{nav.find(n=>n[0]===tab)?.[1]}}</h1>
         <small v-if="scanning || busy" role="status">{{scanning?'Ordnerprüfung …':'Lädt …'}}</small>
         <button v-if="tab==='home'||tab==='results'" :disabled="busy" @click="run(refresh)" title="Aktualisieren"><Icon name="refresh"/></button>
-        <button v-if="tab==='home'" class="primary" :disabled="busy" @click="run(()=>ingest('import'))"><Icon name="upload"/>PDF importieren</button>
+        <button v-if="tab==='home'" class="primary" :disabled="busy||importing" @click="run(()=>ingest('import'))"><Icon name="upload"/>PDF importieren</button>
       </header>
       <div class="problem notice" v-if="error" role="alert">{{error}}<button @click="run(refresh)">Aktualisieren</button></div>
-      <div class="sheet" :key="tab" :inert="busy">
+      <div class="sheet" :inert="busy">
+        <YearImport v-if="state" v-show="tab==='home'" :request="request" :root="state.yearPath||''" :initials="session.initials" :leaving="leaving" :open-count="state.open"
+          @settings="go('settings','Import')" @running="importing=$event" @finished="run(refresh)"/>
+        <div v-if="importing&&tab!=='home'" class="notice">Monatsimport läuft · <button @click="go('home')">Fortschritt anzeigen</button></div>
         <template v-if="tab==='home' && state">
           <div class="metrics">
-            <button @click="go('review')"><Icon name="target"/><span>Zu validieren</span><b>{{state.open}}</b><Icon name="right"/></button>
+            <button @click="go('review')"><Icon name="target"/><span>Am Prüfplatz offen</span><b>{{state.open}}</b><Icon name="right"/></button>
             <button @click="go('changes')"><Icon name="changes"/><span>Offene Änderungen</span><b>{{state.changes}}</b><Icon name="right"/></button>
             <button @click="go('settings','Geräte')"><Icon name="options"/><span>Gerät</span><strong>{{state.device || 'Einrichten'}}</strong><Icon name="right"/></button>
           </div>
@@ -123,8 +128,8 @@ const badges:Record<string,string>={review:'open',changes:'changes'}
         <Statistics :layers="layers" v-if="tab==='statistics'" :request="request" :profiles="target==='profiles'" @processing="go('rules','processing')" @review="id=>go('review',id)"/>
         <Diagnostics v-if="tab==='diagnostics'" :request="request" @go="go"/>
         <Changes v-if="tab==='changes'" :request="request" @update="run(refresh)" @edit="id=>go('rules',id)"/>
-        <Rules v-if="tab==='rules'" :request="request" :identity="target==='processing'?'':target" :processing="target==='processing'" @profiles="go('statistics','profiles')" @back="go('changes')" @update="run(refresh)"/>
-        <Settings v-if="tab==='settings'" :initial="report" :request="request" @update="run(refresh)"/>
+        <Rules v-if="tab==='rules'" :request="request" :identity="target==='processing'||target.startsWith('trial:')?'':target" :diagnosis="target.startsWith('trial:')?target.slice(6):''" :processing="target==='processing'" @profiles="go('statistics','profiles')" @back="go('changes')" @update="run(refresh)"/>
+        <Settings v-if="tab==='settings'" :initial="report" :request="request" @update="run(refresh)" @year="go('home')"/>
       </div>
     </main>
   </div>

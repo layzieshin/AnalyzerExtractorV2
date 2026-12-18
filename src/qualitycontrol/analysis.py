@@ -15,7 +15,7 @@ from typing import Any
 from .model import CURRENT_ANALYSIS_ID, QCAnalysis, QCConfigurationError, canonical_json, content_hash, sd_parameter_definition
 
 ALGORITHM_ID = CURRENT_ANALYSIS_ID
-RENDERER_ID = "arev2-qc-pdf-v3"
+RENDERER_ID = "arev2-qc-pdf-v4"
 RULES = ("1_2s", "1_3s", "2_2s", "R_4s", "4_1s", "10x")
 MAX_MODEL_BYTES = 16 * 1024 * 1024
 MAX_POINTS = 50_000
@@ -403,6 +403,9 @@ def _chart_display(series):
                 pairs.add((lo, hi))
                 outside = not lo <= _decimal(point["y"]) <= hi
         points.append(dict(point, outside=outside))
+    points.sort(key=lambda point: _decimal(point["x"]))
+    for index, point in enumerate(points):
+        point["slot"] = index
     if len(pairs) > 1:
         state = "conflict"
     elif not pairs or any(p["outside"] is None for p in points):
@@ -428,6 +431,7 @@ def _chart_display(series):
 
         if chart.get("target") is not None:
             add(chart["target"], "target", "SOLL")
+        focus = base + list(lines)
         if mode[0] == "1" and state == "uniform":
             add(limits["min"], "limit", "MIN")
             add(limits["max"], "limit", "MAX")
@@ -435,11 +439,14 @@ def _chart_display(series):
             for band in bands:
                 multiple = band["sd_multiple"]
                 add(band["value"], f"sd{abs(multiple)}", f"{multiple:+d} SD" if multiple else "Mitte")
-        values = base + list(lines)
-        low, high = (min(values), max(values)) if values else (Decimal(0), Decimal(1))
+            focus.extend(_decimal(band["value"]) for band in bands)
+        low, high = (min(focus), max(focus)) if focus else (Decimal(0), Decimal(1))
         with localcontext() as ctx:
             ctx.prec = max(80, len(low.as_tuple().digits) + len(high.as_tuple().digits) + 10)
-            pad = (high - low) / 10 if high != low else max(abs(low) / 20, Decimal(1))
+            pad = (high - low) / 10 if high != low else (abs(low) / 10 or Decimal(1))
+            for value, line in lines.items():
+                if value < low - pad or value > high + pad:
+                    line["edge"] = "below" if value < low else "above"
             scales[mode] = {"range": [_text(low - pad), _text(high + pad)],
                             "lines": [lines[v] for v in sorted(lines, reverse=True)]}
     return dict(chart, points=points, limits=limits, scales=scales)

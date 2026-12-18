@@ -36,6 +36,7 @@ _ALLOWED_KEYS = frozenset(
         "device_id",
         "operator_initials",
         "archive_mode",
+        "year_path",
     }
 )
 
@@ -92,6 +93,7 @@ class SettingsController:
                 device_id=overrides["device_id"],
                 operator_initials=overrides["operator_initials"],
                 archive_mode=overrides["archive_mode"],
+                year_path=overrides["year_path"],
             )
         except ValueError as exc:
             raise SettingsValidationError(str(exc)) from exc
@@ -103,6 +105,20 @@ class SettingsController:
             raise SettingsValidationError(f"invalid_output_mode: {settings.output_mode}")
         if not str(settings.sqlite_path or "").strip():
             raise SettingsValidationError("sqlite_path_required")
+        if settings.year_path:
+            year = Path(settings.year_path)
+            if not year.is_absolute() or not (len(year.name) == 4 and year.name.isdecimal()):
+                raise SettingsValidationError("Bitte einen Jahresordner auswählen, z. B. 2026.")
+            if settings.watch_enabled:
+                watched = Path(settings.watch_input_path)
+                backup = Path(settings.watch_backup_path)
+                if (year == watched or year in watched.parents
+                        or (settings.watch_recursive and watched in year.parents)
+                        or (settings.archive_mode != "monthly" and settings.watch_backup_path
+                            and (backup == year or year in backup.parents or backup in year.parents))):
+                    raise SettingsValidationError("Die Jahresquelle darf sich nicht mit Überwachung oder Backup überschneiden.")
+            if year in Path(settings.sqlite_path).parents or year in self._project_root.parents or year == self._project_root:
+                raise SettingsValidationError("Jahresquelle und Arbeitsdaten müssen getrennt bleiben.")
         require_paths = settings.watch_enabled if require_watch_paths is None else require_watch_paths
         if require_paths:
             _validate_watch_paths(settings.watch_input_path, settings.watch_backup_path, archive_mode=settings.archive_mode)
@@ -237,6 +253,9 @@ class SettingsController:
 
     def save(self, settings: DesktopSettings, *, automatic_rule: AutomaticRule | None = None) -> DesktopSettings:
         self.validate(settings)
+        if settings.year_path:
+            from .year_import import validate_year_settings
+            validate_year_settings(self._project_root, settings)
         settings = replace(settings, output_mode="sqlite")
         path = self.settings_path()
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -251,6 +270,8 @@ class SettingsController:
             "operator_initials": settings.operator_initials,
         }
         rule = automatic_rule if automatic_rule is not None else self.automatic_rule()
+        if settings.year_path:
+            payload["year_path"] = settings.year_path
         if rule != AutomaticRule():
             payload["auto_validation"] = asdict(rule)
         if settings.archive_mode == "monthly" or load_runtime_config(self._project_root).archive_mode == "monthly":
@@ -322,6 +343,7 @@ def _read_settings_overrides(payload: dict[str, Any], *, base: DesktopSettings) 
         "device_id": base.device_id,
         "operator_initials": base.operator_initials,
         "archive_mode": base.archive_mode,
+        "year_path": base.year_path,
     }
     watch_dir_value: str | None = None
     watch_input_value: str | None = None
@@ -341,6 +363,10 @@ def _read_settings_overrides(payload: dict[str, Any], *, base: DesktopSettings) 
             if value not in {"immediate", "monthly"}:
                 raise SettingsValidationError("invalid_archive_mode")
             overrides["archive_mode"] = value
+        elif key == "year_path":
+            if not isinstance(value, str):
+                raise SettingsValidationError("Ungültige Jahresquelle.")
+            overrides[key] = value.strip()
         elif key == "watch_dir":
             if not isinstance(value, str):
                 raise SettingsValidationError("invalid_watch_input_path_type")

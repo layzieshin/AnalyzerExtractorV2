@@ -112,8 +112,39 @@ def test_chart_range_and_separate_confirmed_center():
     series[0]["chart"]["bands"] = [{"sd_multiple": 0, "value": "5"}]
     scales = display_series(series)[0]["chart"]["scales"]
     assert [s["range"] for s in scales.values()] == [
-        ["-0.2", "2.2"], ["-0.5", "5.5"], ["-120", "120"], ["-120", "120"]]
+        ["-0.2", "2.2"], ["-0.5", "5.5"], ["-0.2", "2.2"], ["-0.5", "5.5"]]
+    assert [line.get("edge") for line in scales["11"]["lines"]] == ["above", None, None, "below"]
     assert scales["01"]["lines"][0]["labels"] == ["Mitte"]
+
+
+def test_negative_control_keeps_readable_scale_and_all_observations():
+    series = model(["0.06", "0.05", "0.07"] * 4, targets="0.1")["computed_series"]
+    chart = series[0]["chart"]
+    chart["bands"] = [{"sd_multiple": multiple, "value": str(Decimal("0.0625") + multiple * Decimal("0.0128806"))}
+                      for multiple in range(-3, 4)]
+    for p, x in zip(chart["points"], ("8", "1", "1") * 4):
+        p["parsed"].update(MIN="0", MAX="0.8")
+        p["x"] = x
+    projected = display_series(series)[0]["chart"]
+    assert [(p["slot"], p["x"]) for p in projected["points"]] == list(enumerate(["1"] * 8 + ["8"] * 4))
+    scale = projected["scales"]["11"]
+    low, high = map(Decimal, scale["range"])
+    assert 0 < low < Decimal("0.0238582") < Decimal("0.1011418") < high < Decimal("0.12")
+    assert [(l["value"], l["edge"]) for l in scale["lines"] if "edge" in l] == [("0.8", "above"), ("0", "below")]
+
+
+def test_positive_control_shows_three_sd_even_below_manufacturer_minimum():
+    series = model(["2.3", "3.1", "4.3"] * 4, targets="3.3")["computed_series"]
+    chart = series[0]["chart"]
+    chart["bands"] = [{"sd_multiple": n, "value": str(Decimal("3.06") + n * Decimal("0.520017"))}
+                      for n in range(-3, 4)]
+    for p in chart["points"]:
+        p["parsed"].update(MIN="1.8", MAX="4.8")
+    projected = display_series(series)[0]["chart"]
+    assert len(projected["points"]) == 12
+    lines = projected["scales"]["11"]["lines"]
+    assert not any(line.get("edge") for line in lines)
+    assert [line["labels"] for line in lines[-2:]] == [["MIN"], ["-3 SD"]]
 
 
 def test_qmma_and_sample_sd_use_different_denominators():

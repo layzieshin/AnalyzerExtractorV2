@@ -10,6 +10,8 @@ __all__ = [
     "claim_next_job",
     "enqueue_pdf_job",
     "list_jobs",
+    "get_job",
+    "year_source_label",
     "mark_job_done",
     "mark_job_failed",
     "mark_job_pending",
@@ -34,6 +36,16 @@ def _queue(
     if max_attempts is not None:
         kwargs["max_attempts"] = max_attempts
     return JobQueue(**kwargs)
+
+
+def year_source_label(store, device, year_path):
+    from pathlib import Path
+    from hashlib import sha256
+    return "year:" + sha256(repr((str(Path(store).resolve()), device, year_path)).encode()).hexdigest()
+
+
+def get_job(project_root, job_id):
+    return _queue().get_job(str(project_root), job_id)
 
 
 def enqueue_pdf_job(
@@ -64,6 +76,7 @@ def claim_next_job(
     store_path: str | None = None,
     device_id: str | None = None,
     managed_attempt: bool = False,
+    expected_source: str | None = None,
 ) -> QueueJob | None:
     return _queue(
         processing_ttl_s=processing_ttl_s,
@@ -71,7 +84,7 @@ def claim_next_job(
         max_attempts=max_attempts,
     ).claim_next_job(project_root, worker_id, job_id=job_id, retry_failed=retry_failed,
                      expected_sha256=expected_sha256, expected_pdf_path=expected_pdf_path, store_path=store_path,
-                     device_id=device_id, managed_attempt=managed_attempt)
+                     device_id=device_id, managed_attempt=managed_attempt, expected_source=expected_source)
 
 
 def mark_job_done(

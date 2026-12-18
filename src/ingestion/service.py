@@ -7,7 +7,7 @@ from collections.abc import Callable, Iterator, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 
-from src.jobqueue.api import QueueJob, list_jobs
+from src.jobqueue.api import QueueJob, get_job, list_jobs
 from src.runtime.api import release_exclusive, try_acquire_exclusive
 
 from .archive import execute_archive_step, plan_archive_target, reconcile_archive_record, sha256_file
@@ -267,6 +267,8 @@ def hash_stable_pdf(pdf: Path) -> tuple[str, int, int]:
 
 
 def _lookup_queue_job(project_root: str | Path, job_id: str) -> QueueJob | None:
+    if len(job_id) == 16 and all(c in "0123456789abcdef" for c in job_id):
+        return get_job(project_root, job_id)
     for job in list_jobs(str(project_root)):
         if job.job_id == job_id:
             return job
@@ -295,7 +297,19 @@ def register_import(
     registration_lock: Path | None = None
     try:
         registration_lock = acquire_registration_lock(project_root, fingerprint)
-        existing = find_by_fingerprint(project_root, fingerprint)
+        if source_label.startswith("year:"):
+            receipts = list_records(project_root)
+            existing = next((r for r in receipts if r.file_fingerprint == fingerprint), None)
+            # Registration of an existing watch fingerprint can trigger recovery and move
+            # its original. Annual imports never reconcile or retry such jobs.
+            if any(row.source_kind == SOURCE_WATCH_FOLDER and row.processing_job_id == content_sha256[:16]
+                   for row in receipts):
+                raise IngestionError("Bereits durch Ordnerüberwachung erfasst. Ablage prüfen.")
+            if existing is not None:
+                return RegisterImportResult(record=existing, created=False, enqueued=False,
+                                            queue_status=existing.processing_status, message="already_registered")
+        else:
+            existing = find_by_fingerprint(project_root, fingerprint)
         if existing is not None:
             fresh_job = _lookup_queue_job(project_root, existing.processing_job_id)
             if fresh_job is not None:
@@ -329,6 +343,8 @@ def register_import(
 
         try:
             job = enqueue(str(path), source_label, content_sha256)
+            if source_label.startswith("year:") and (not job.newly_created or job.source != source_label):
+                raise IngestionError("Auftrag bereits vorhanden. Bitte erneut prüfen.")
         except Exception as exc:
             raise IngestionError(str(exc)) from exc
 
